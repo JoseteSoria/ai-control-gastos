@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Control de Gastos</title>
   <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.png" />
   <meta name="theme-color" content="#0f172a" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
@@ -39,7 +40,7 @@
       flex-wrap: wrap;
     }
     .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.02em; }
-    .nav { display: flex; gap: 6px; flex-wrap: wrap; }
+    .nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .tab-btn {
       background: transparent; color: var(--muted); border: 1px solid transparent;
       padding: 6px 12px; border-radius: 999px; font-size: 0.88rem; cursor: pointer; font-weight: 500;
@@ -343,6 +344,17 @@ let state = {
 let chartMonthly = null;
 let chartCats = null;
 
+// --- Navegación registrada lo primero ---
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+    btn.classList.add("active");
+    const target = document.getElementById("tab-" + btn.dataset.tab);
+    if (target) target.classList.add("active");
+  });
+});
+
 // --- Inicialización ---
 function loadLocal() {
   document.getElementById("cfgUrl").value = localStorage.getItem("sheet_url") || DEFAULT_SHEET_URL;
@@ -386,7 +398,7 @@ async function syncFromSheets() {
     state.movs = data.movimientos || [];
     state.reglas = data.reglas || [];
     saveLocalCache();
-    setStatus(`Sincronizado: ${state.movs.length} movs · ${state.reglas.length} reglas`);
+    setStatus("Sincronizado: " + state.movs.length + " movs · " + state.reglas.length + " reglas");
     refreshAll();
   } catch (e) {
     setStatus("Modo offline (error red: " + e.message + ")");
@@ -445,11 +457,11 @@ function populateCategorySelects() {
 
   const fCat = document.getElementById("fCat");
   const prev = fCat.value;
-  fCat.innerHTML = `<option value="">Todas</option>` + cats.map(c => `<option value="${c}">${c}</option>`).join("");
+  fCat.innerHTML = '<option value="">Todas</option>' + cats.map(c => '<option value="' + c + '">' + c + '</option>').join("");
   fCat.value = prev;
 
-  document.getElementById("dlCats").innerHTML = cats.map(c => `<option value="${c}">`).join("");
-  document.getElementById("dlSubs").innerHTML = subs.map(s => `<option value="${s}">`).join("");
+  document.getElementById("dlCats").innerHTML = cats.map(c => '<option value="' + c + '">').join("");
+  document.getElementById("dlSubs").innerHTML = subs.map(s => '<option value="' + s + '">').join("");
 }
 
 function renderDashboard(list) {
@@ -475,6 +487,8 @@ function renderDashboard(list) {
   document.getElementById("kNet").textContent = fmtEUR(ing - gas);
   document.getElementById("kUncat").textContent = uncat;
 
+  if (typeof Chart === "undefined") return;
+
   const months = Object.keys(byMonth).sort();
   if (chartMonthly) chartMonthly.destroy();
   chartMonthly = new Chart(document.getElementById("chartMonthly"), {
@@ -486,7 +500,12 @@ function renderDashboard(list) {
         { label: "Gastos", data: months.map(m => byMonth[m].gas), backgroundColor: "#fb7185" }
       ]
     },
-    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: "#cbd5e1" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } }
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: "#cbd5e1" } } },
+      scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } }
+    }
   });
 
   const catEntries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
@@ -497,7 +516,11 @@ function renderDashboard(list) {
       labels: catEntries.map(e => e[0]),
       datasets: [{ data: catEntries.map(e => e[1]), backgroundColor: ["#38bdf8","#fb7185","#34d399","#fbbf24","#a78bfa","#fb923c","#2dd4bf","#94a3b8","#f472b6"] }]
     },
-    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: "#cbd5e1", boxWidth: 10 } } } }
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: "bottom", labels: { color: "#cbd5e1", boxWidth: 10 } } }
+    }
   });
 }
 
@@ -519,16 +542,17 @@ function renderMovimientos(list) {
     const isUncat = !m.categoria || m.categoria === "Sin categorizar";
     const aiSug = state.aiSuggestions[m.id];
     const badge = isUncat
-      ? (aiSug ? `<span class="badge ai">IA: ${aiSug.categoria} · ${aiSug.subcategoria}</span>` : `<span class="badge uncat">Sin categorizar</span>`)
-      : `<span class="badge">${m.categoria}${m.subcategoria ? " · " + m.subcategoria : ""}</span>`;
-    const movedTag = m.fechaContable ? ` <span class="badge moved">orig ${m.fecha}</span>` : "";
-    return `<tr class="mov-row" data-id="${m.id.replace(/"/g, """)}">
-      <td style="white-space:nowrap;">${effDate(m)}${movedTag}</td>
-      <td>${m.cuenta}</td>
-      <td>${m.concepto}</td>
-      <td>${badge}</td>
-      <td class="${m.importe < 0 ? "amt-neg" : "amt-pos"}">${fmtEUR(m.importe)}</td>
-    </tr>`;
+      ? (aiSug ? '<span class="badge ai">IA: ' + aiSug.categoria + ' · ' + aiSug.subcategoria + '</span>' : '<span class="badge uncat">Sin categorizar</span>')
+      : '<span class="badge">' + m.categoria + (m.subcategoria ? " · " + m.subcategoria : "") + '</span>';
+    const movedTag = m.fechaContable ? ' <span class="badge moved">orig ' + m.fecha + '</span>' : "";
+    const safeId = String(m.id).replaceAll('"', """);
+    return '<tr class="mov-row" data-id="' + safeId + '">' +
+      '<td style="white-space:nowrap;">' + effDate(m) + movedTag + '</td>' +
+      '<td>' + m.cuenta + '</td>' +
+      '<td>' + m.concepto + '</td>' +
+      '<td>' + badge + '</td>' +
+      '<td class="' + (m.importe < 0 ? "amt-neg" : "amt-pos") + '">' + fmtEUR(m.importe) + '</td>' +
+    '</tr>';
   }).join("");
 
   tbody.querySelectorAll("tr.mov-row").forEach(tr => {
@@ -543,7 +567,7 @@ function openEditModal(id) {
   state.editingId = id;
   const ai = state.aiSuggestions[id];
 
-  document.getElementById("editConcept").textContent = `${m.fecha} · ${m.cuenta} · ${fmtEUR(m.importe)} — ${m.concepto}`;
+  document.getElementById("editConcept").textContent = m.fecha + " · " + m.cuenta + " · " + fmtEUR(m.importe) + " — " + m.concepto;
   document.getElementById("eTipo").value = ai?.tipo || m.tipo || "Gasto";
   document.getElementById("eExc").value = m.excepcional || "No";
   document.getElementById("eCat").value = ai?.categoria || (m.categoria === "Sin categorizar" ? "" : m.categoria);
@@ -607,13 +631,13 @@ async function runAiSuggest() {
     return;
   }
   const cats = [...new Set(state.movs.map(m => m.categoria).filter(c => c && c !== "Sin categorizar"))];
-  document.getElementById("aiStatus").textContent = `Consultando IA para ${pending.length} movimientos...`;
+  document.getElementById("aiStatus").textContent = "Consultando IA para " + pending.length + " movimientos...";
 
-  const prompt = `Categoriza estos movimientos bancarios en JSON (array de objetos con id, tipo ["Gasto"|"Ingreso"|"Traspaso"], categoria [preferiblemente de: ${cats.join(", ")}], subcategoria [breve texto libre]).\nMovimientos:\n` +
+  const prompt = 'Categoriza estos movimientos bancarios en JSON (array de objetos con id, tipo ["Gasto"|"Ingreso"|"Traspaso"], categoria [preferiblemente de: ' + cats.join(", ") + '], subcategoria [breve texto libre]).\nMovimientos:\n' +
     JSON.stringify(pending.map(p => ({ id: p.id, concepto: p.concepto, importe: p.importe })));
 
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`, {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + encodeURIComponent(key), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -627,7 +651,7 @@ async function runAiSuggest() {
     for (const s of suggestions) {
       if (s.id) state.aiSuggestions[s.id] = s;
     }
-    document.getElementById("aiStatus").textContent = `${suggestions.length} sugerencias listas. Haz clic en cada fila para aceptar.`;
+    document.getElementById("aiStatus").textContent = suggestions.length + " sugerencias listas. Haz clic en cada fila para aceptar.";
     refreshAll();
   } catch (e) {
     document.getElementById("aiStatus").textContent = "Error IA: " + e.message;
@@ -661,7 +685,7 @@ function normalizeDate(str) {
   if (!str) return "";
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
   const m = str.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  return m ? `${m[3]}-${m[2]}-${m[1]}` : str;
+  return m ? m[3] + "-" + m[2] + "-" + m[1] : str;
 }
 
 function buildImportRows(text, source) {
@@ -677,16 +701,16 @@ function buildImportRows(text, source) {
     if (source === "N26") {
       if (cols.length < 8) continue;
       fecha = normalizeDate(cols[0]);
-      concepto = `${cols[2] || ""} ${cols[5] || ""}`.trim();
+      concepto = ((cols[2] || "") + " " + (cols[5] || "")).trim();
       importe = parseFloat(String(cols[7]).replace(",", ".")) || 0;
     } else {
       if (cols.length < 4) continue;
       fecha = normalizeDate(cols[0]);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) continue;
       concepto = (cols[2] || "").trim();
-      importe = parseFloat(String(cols[3]).replace(/\./g, "").replace(",", ".")) || 0;
+      importe = parseFloat(String(cols[3]).replaceAll(".", "").replace(",", ".")) || 0;
     }
-    const id = `${source}|${fecha}|${importe.toFixed(2)}|${concepto.toLowerCase().slice(0, 32)}|0`;
+    const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
     if (existing.has(id)) continue;
     existing.add(id);
 
@@ -706,26 +730,17 @@ function handleFileSelect(input, source) {
   reader.onload = () => {
     const rows = buildImportRows(reader.result, source);
     state.pendingImport = [...state.pendingImport, ...rows];
-    document.getElementById("importSummary").textContent = `${state.pendingImport.length} movimientos nuevos detectados (duplicados ya filtrados).`;
+    document.getElementById("importSummary").textContent = state.pendingImport.length + " movimientos nuevos detectados (duplicados ya filtrados).";
     document.getElementById("btnConfirmImport").disabled = state.pendingImport.length === 0;
     document.getElementById("importPreviewCard").style.display = state.pendingImport.length ? "block" : "none";
     document.getElementById("importTbody").innerHTML = state.pendingImport.slice(0, 100).map(r =>
-      `<tr><td>${r.fecha}</td><td>${r.cuenta}</td><td>${r.concepto}</td><td><span class="badge">${r.categoria}</span></td><td class="${r.importe < 0 ? "amt-neg" : "amt-pos"}">${fmtEUR(r.importe)}</td></tr>`
+      '<tr><td>' + r.fecha + '</td><td>' + r.cuenta + '</td><td>' + r.concepto + '</td><td><span class="badge">' + r.categoria + '</span></td><td class="' + (r.importe < 0 ? "amt-neg" : "amt-pos") + '">' + fmtEUR(r.importe) + '</td></tr>'
     ).join("");
   };
   reader.readAsText(file);
 }
 
 // --- Eventos UI ---
-document.querySelectorAll(".tab-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
-  });
-});
-
 ["fFrom","fTo","fCuenta","fCat","fExc","fTrasp","fSearch","fState"].forEach(id => {
   document.getElementById(id).addEventListener("input", refreshAll);
 });
@@ -753,7 +768,7 @@ document.getElementById("btnConfirmImport").addEventListener("click", async () =
   btn.disabled = true;
   try {
     const res = await postToSheets({ action: "importBatch", rows: state.pendingImport });
-    document.getElementById("importSummary").textContent = `Subidos ${res.inserted} nuevos (${res.skipped} omitidos por duplicado).`;
+    document.getElementById("importSummary").textContent = "Subidos " + res.inserted + " nuevos (" + res.skipped + " omitidos por duplicado).";
     state.pendingImport = [];
     document.getElementById("importPreviewCard").style.display = "none";
     await syncFromSheets();
@@ -765,8 +780,12 @@ document.getElementById("btnConfirmImport").addEventListener("click", async () =
 
 document.getElementById("btnExportCsv").addEventListener("click", () => {
   const rows = getFilteredMovs();
+  const esc = (v) => '"' + String(v ?? "").replaceAll('"', '""') + '"';
   const header = "Fecha_Contable,Fecha_Original,Cuenta,Concepto,Importe,Tipo,Categoria,Subcategoria,Excepcional,Notas\n";
-  const body = rows.map(m => [effDate(m), m.fecha, m.cuenta, `"${(m.concepto||"").replace(/"/g,'""')}"`, m.importe, m.tipo, m.categoria, m.subcategoria, m.excepcional, `"${(m.notas||"").replace(/"/g,'""')}"`].join(",")).join("\n");
+  const body = rows.map(m => [
+    effDate(m), m.fecha, m.cuenta, esc(m.concepto), m.importe,
+    m.tipo, m.categoria, m.subcategoria, m.excepcional, esc(m.notas)
+  ].join(",")).join("\n");
   const blob = new Blob([header + body], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -774,7 +793,12 @@ document.getElementById("btnExportCsv").addEventListener("click", () => {
   a.click();
 });
 
-loadLocal();
+try {
+  loadLocal();
+} catch (err) {
+  console.error("Error al iniciar:", err);
+  setStatus("Error al iniciar: " + err.message);
+}
 </script>
 </body>
 </html>
