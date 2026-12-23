@@ -483,7 +483,7 @@ function renderDashboard(list) {
     if (m.importe >= 0) { ing += m.importe; byMonth[ym].ing += m.importe; }
     else { gas += Math.abs(m.importe); byMonth[ym].gas += Math.abs(m.importe); }
 
-    if (!m.categoria || m.categoria === "Sin categorizar") uncat++;
+    if (isUncategorized(m)) uncat++;
     if (m.importe < 0) {
       const c = m.categoria || "Sin categorizar";
       byCat[c] = (byCat[c] || 0) + Math.abs(m.importe);
@@ -539,7 +539,7 @@ function renderMovimientos(list) {
   const filtered = list
     .filter(m => {
       if (q && !(m.concepto + " " + m.categoria + " " + m.subcategoria + " " + m.notas).toLowerCase().includes(q)) return false;
-      if (st === "uncat" && m.categoria && m.categoria !== "Sin categorizar") return false;
+      if (st === "uncat" && !isUncategorized(m)) return false;
       if (st === "moved" && !m.fechaContable) return false;
       return true;
     })
@@ -547,7 +547,7 @@ function renderMovimientos(list) {
 
   const tbody = document.getElementById("movTbody");
   tbody.innerHTML = filtered.slice(0, 300).map(m => {
-    const isUncat = !m.categoria || m.categoria === "Sin categorizar";
+    const isUncat = isUncategorized(m);
     const aiSug = state.aiSuggestions[m.id];
     const badge = isUncat
       ? (aiSug ? '<span class="badge ai">IA: ' + aiSug.categoria + ' · ' + aiSug.subcategoria + '</span>' : '<span class="badge uncat">Sin categorizar</span>')
@@ -633,7 +633,7 @@ async function runAiSuggest() {
     document.getElementById("aiStatus").textContent = "Añade tu Gemini API Key en Ajustes primero.";
     return;
   }
-  const pending = state.movs.filter(m => !m.categoria || m.categoria === "Sin categorizar").slice(0, 25);
+  const pending = state.movs.filter(isUncategorized).slice(0, 25);
   if (!pending.length) {
     document.getElementById("aiStatus").textContent = "No hay movimientos sin categorizar.";
     return;
