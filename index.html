@@ -243,6 +243,15 @@
           <input type="text" id="fSearch" placeholder="Ej. limpieza, hipoteca, mercadona..." />
         </div>
         <div>
+          <label>Tipo de movimiento</label>
+          <select id="fTipo">
+            <option value="">Todos</option>
+            <option value="Gasto">Gasto</option>
+            <option value="Ingreso">Ingreso</option>
+            <option value="Traspaso">Traspaso (ocultos)</option>
+          </select>
+        </div>
+        <div>
           <label>Estado</label>
           <select id="fState">
             <option value="">Todos</option>
@@ -516,6 +525,14 @@ function isUncategorized(m) {
          (cat === "OTRO" && !sub);
 }
 
+function isInvalidAiSuggestion(cat, sub) {
+  const c = (cat || "").trim().toUpperCase();
+  const s = (sub || "").trim().toUpperCase();
+  if (!c || c === "OTRO" || c === "SIN CATEGORIZAR" || c === "SIN CLASIFICAR") return true;
+  if (s === "SIN CATEGORIZAR" || s === "SIN CLASIFICAR") return true;
+  return false;
+}
+
 function effDate(m) { return m.fechaContable || m.fecha || ""; }
 
 function getCatSubMap() {
@@ -537,13 +554,13 @@ function getCatSubMap() {
   return map;
 }
 
-function getFilteredMovs() {
+function getFilteredMovs(forceIncludeTrasp = false) {
   const from = document.getElementById("fFrom").value;
   const to = document.getElementById("fTo").value;
   const cuenta = document.getElementById("fCuenta").value;
   const cat = document.getElementById("fCat").value;
   const incExc = document.getElementById("fExc").checked;
-  const incTrasp = document.getElementById("fTrasp").checked;
+  const incTrasp = forceIncludeTrasp || document.getElementById("fTrasp").checked;
 
   return state.movs.filter(m => {
     const d = effDate(m);
@@ -557,12 +574,15 @@ function getFilteredMovs() {
   });
 }
 
-function getMovimientosTabList(baseList) {
+function getMovimientosTabList() {
   const q = document.getElementById("fSearch").value.toLowerCase().trim();
   const st = document.getElementById("fState").value;
+  const tipoFilter = document.getElementById("fTipo").value;
+  const baseList = getFilteredMovs(tipoFilter === "Traspaso");
 
   return baseList
     .filter(m => {
+      if (tipoFilter && m.tipo !== tipoFilter) return false;
       if (q && !(m.concepto + " " + m.categoria + " " + m.subcategoria + " " + m.notas).toLowerCase().includes(q)) return false;
       const isUncat = isUncategorized(m);
       const hasAi = Boolean(state.aiSuggestions[m.id]);
@@ -587,7 +607,7 @@ function refreshAll() {
   renderDashboard(filtered);
   renderTrendChart(filtered);
   renderCompareChart();
-  renderMovimientos(filtered);
+  renderMovimientos();
 }
 
 function populateCategorySelects() {
@@ -839,8 +859,8 @@ function renderCompareChart() {
   });
 }
 
-function renderMovimientos(list) {
-  const filtered = getMovimientosTabList(list);
+function renderMovimientos() {
+  const filtered = getMovimientosTabList();
 
   const aiCount = state.movs.filter(m => isUncategorized(m) && state.aiSuggestions[m.id]).length;
   const aiStatusEl = document.getElementById("aiStatus");
@@ -856,11 +876,12 @@ function renderMovimientos(list) {
       ? (aiSug ? '<span class="badge ai">IA: ' + aiSug.categoria + ' · ' + aiSug.subcategoria + '</span>' : '<span class="badge uncat">' + (m.categoria ? m.categoria + ' · ' : '') + 'Sin clasificar</span>')
       : '<span class="badge">' + m.categoria + (m.subcategoria ? " · " + m.subcategoria : "") + '</span>';
     const movedTag = m.fechaContable ? ' <span class="badge moved">orig ' + m.fecha + '</span>' : "";
+    const traspTag = m.tipo === "Traspaso" ? ' <span class="badge moved">Traspaso</span>' : "";
     const safeId = String(m.id).replaceAll('"', '&quot;');
     return '<tr class="mov-row" data-id="' + safeId + '">' +
       '<td style="white-space:nowrap;">' + effDate(m) + movedTag + '</td>' +
       '<td>' + m.cuenta + '</td>' +
-      '<td>' + m.concepto + '</td>' +
+      '<td>' + m.concepto + traspTag + '</td>' +
       '<td>' + badge + '</td>' +
       '<td class="' + (m.importe < 0 ? "amt-neg" : "amt-pos") + '">' + fmtEUR(m.importe) + '</td>' +
     '</tr>';
@@ -1011,7 +1032,7 @@ async function saveEdit(forceTraspaso = false) {
   }
 }
 
-// --- IA opcional (Gemini API) con persistencia y recálculo según filtro ---
+// --- IA opcional (Gemini API) con persistencia, filtro de OTRO/Sin clasificar y recálculo ---
 async function runAiSuggest() {
   const key = (localStorage.getItem("gemini_key") || "").trim();
   if (!key) {
@@ -1020,14 +1041,12 @@ async function runAiSuggest() {
   }
 
   const st = document.getElementById("fState").value;
-  const visibleUncat = getMovimientosTabList(getFilteredMovs()).filter(isUncategorized);
+  const visibleUncat = getMovimientosTabList().filter(isUncategorized);
 
-  // Si el usuario filtra por "ai_pending" o "uncat", recalculamos sobre los visibles (permite refrescar sugerencias)
   let pending = [];
   if (st === "ai_pending" || st === "uncat") {
     pending = visibleUncat.slice(0, 50);
   } else {
-    // En "no_ai" o "Todos", priorizamos los que aún no tienen sugerencia; si todos tienen, recalculamos los primeros 50
     const withoutAi = visibleUncat.filter(m => !state.aiSuggestions[m.id]);
     pending = (withoutAi.length > 0 ? withoutAi : visibleUncat).slice(0, 50);
   }
@@ -1040,8 +1059,13 @@ async function runAiSuggest() {
   const rawMap = getCatSubMap();
   const catSubMap = {};
   for (const [c, set] of Object.entries(rawMap)) {
-    if (c.toUpperCase() === "OTRO" && set.size === 0) continue;
-    catSubMap[c] = [...set].sort();
+    const cu = c.toUpperCase();
+    if (cu === "OTRO" || cu === "SIN CATEGORIZAR" || cu === "SIN CLASIFICAR") continue;
+    const validSubs = [...set].filter(s => {
+      const su = s.toUpperCase();
+      return su !== "SIN CLASIFICAR" && su !== "SIN CATEGORIZAR";
+    }).sort();
+    catSubMap[c] = validSubs;
   }
 
   document.getElementById("aiStatus").textContent = "Consultando IA para " + pending.length + " movimientos...";
@@ -1049,7 +1073,10 @@ async function runAiSuggest() {
   const prompt =
     "Categoriza estos movimientos bancarios devolviendo un array JSON de objetos con las claves: " +
     'id, tipo ("Gasto"|"Ingreso"|"Traspaso"), categoria, subcategoria.\n' +
-    "REGLA ESTRICTA: usa EXCLUSIVAMENTE combinaciones exactas de categoria y subcategoria del siguiente diccionario (NO inventes categorías ni subcategorías nuevas):\n" +
+    "REGLAS ESTRICTAS:\n" +
+    "1) Usa EXCLUSIVAMENTE combinaciones exactas de categoria y subcategoria del siguiente diccionario.\n" +
+    "2) NO inventes categorías ni subcategorías nuevas.\n" +
+    '3) PROHIBIDO devolver "OTRO", "Sin clasificar" o "Sin categorizar": elige siempre la opción real más cercana.\n' +
     JSON.stringify(catSubMap) + "\n" +
     "Movimientos:\n" +
     JSON.stringify(pending.map(p => ({ id: p.id, concepto: p.concepto, importe: p.importe })));
@@ -1069,11 +1096,15 @@ async function runAiSuggest() {
     }
     const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
     const suggestions = JSON.parse(raw);
+    let saved = 0;
     for (const s of suggestions) {
-      if (s.id) state.aiSuggestions[s.id] = s;
+      if (s.id && !isInvalidAiSuggestion(s.categoria, s.subcategoria)) {
+        state.aiSuggestions[s.id] = s;
+        saved++;
+      }
     }
     saveAiSuggestions();
-    document.getElementById("aiStatus").textContent = suggestions.length + " sugerencias guardadas. Haz clic en cada fila para aceptar.";
+    document.getElementById("aiStatus").textContent = saved + " sugerencias válidas guardadas. Haz clic en cada fila para aceptar.";
     refreshAll();
   } catch (e) {
     document.getElementById("aiStatus").textContent = "Error IA: " + e.message;
@@ -1175,14 +1206,14 @@ syncDateInputs("fTo", "mTo");
 syncDateInputs("mTo", "fTo");
 
 // --- Eventos UI ---
-["fCuenta","fCat","fExc","fTrasp","fSearch","fState"].forEach(id => {
+["fCuenta","fCat","fExc","fTrasp","fSearch","fTipo","fState"].forEach(id => {
   document.getElementById(id).addEventListener("input", refreshAll);
 });
 document.getElementById("trendCat").addEventListener("change", () => renderTrendChart(getFilteredMovs()));
 document.getElementById("compCat").addEventListener("change", renderCompareChart);
 
 document.getElementById("btnResetFilters").addEventListener("click", () => {
-  ["fFrom","fTo","mFrom","mTo","fCuenta","fCat"].forEach(id => document.getElementById(id).value = "");
+  ["fFrom","fTo","mFrom","mTo","fCuenta","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("fExc").checked = false;
   document.getElementById("fTrasp").checked = false;
   refreshAll();
@@ -1216,7 +1247,7 @@ document.getElementById("btnConfirmImport").addEventListener("click", async () =
 });
 
 document.getElementById("btnExportCsv").addEventListener("click", () => {
-  const rows = getFilteredMovs();
+  const rows = getMovimientosTabList();
   const esc = (v) => '"' + String(v ?? "").replaceAll('"', '""') + '"';
   const header = "Fecha_Contable,Fecha_Original,Cuenta,Concepto,Importe,Tipo,Categoria,Subcategoria,Excepcional,Notas\n";
   const body = rows.map(m => [
