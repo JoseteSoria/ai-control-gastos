@@ -10,6 +10,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #0f172a;
       --surface: #1e293b;
       --surface2: #273549;
@@ -46,7 +47,7 @@
       padding: 6px 12px; border-radius: 999px; font-size: 0.88rem; cursor: pointer; font-weight: 500;
     }
     .tab-btn.active { background: var(--surface); color: var(--text); border-color: var(--border); }
-    main { max-width: 1180px; margin: 0 auto; padding: 16px; }
+    main { max-width: 1200px; margin: 0 auto; padding: 16px; }
     .view { display: none; }
     .view.active { display: block; }
     .card {
@@ -63,6 +64,8 @@
       border: 1px solid var(--border); border-radius: 10px;
       padding: 8px 10px; font-size: 0.9rem;
     }
+    input[type="date"] { cursor: pointer; }
+    input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.85; }
     .btn {
       background: var(--accent); color: #0f172a; border: none; border-radius: 10px;
       padding: 9px 14px; font-weight: 600; font-size: 0.88rem; cursor: pointer;
@@ -76,8 +79,22 @@
     .kpi.exp .val { color: var(--red); }
     .kpi.net .val { color: var(--accent); }
     .charts { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
-    @media (max-width: 820px) { .charts { grid-template-columns: 1fr; } }
-    .chart-box { position: relative; height: 290px; }
+    @media (max-width: 860px) { .charts { grid-template-columns: 1fr; } }
+    .chart-box { position: relative; height: 295px; }
+    .chart-box-tall { position: relative; height: 320px; }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+    }
+    .card-head label { margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text); }
+    .chip-group { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+    .chip {
+      background: var(--bg); color: var(--muted); border: 1px solid var(--border);
+      padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; cursor: pointer;
+      user-select: none; transition: all 0.15s ease;
+    }
+    .chip.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+    .chip.month.active { background: var(--green); color: #0f172a; border-color: var(--green); font-weight: 600; }
     .toggle-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 0.85rem; }
     .toggle-row label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
     .toggle-row input { width: auto; }
@@ -105,10 +122,11 @@
     .modal-backdrop.open { display: flex; }
     .modal {
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-      max-width: 480px; width: 100%; padding: 18px; max-height: 92vh; overflow-y: auto;
+      max-width: 500px; width: 100%; padding: 18px; max-height: 92vh; overflow-y: auto;
     }
     .modal h3 { margin-bottom: 10px; font-size: 1.05rem; }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    @media (max-width: 480px) { .grid-2 { grid-template-columns: 1fr; } }
     .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-top: 14px; }
   </style>
 </head>
@@ -172,13 +190,39 @@
 
     <div class="charts">
       <div class="card">
-        <label>Evolución mensual (Ingresos vs Gastos)</label>
+        <div class="card-head"><label>Evolución mensual (Ingresos vs Gastos)</label></div>
         <div class="chart-box"><canvas id="chartMonthly"></canvas></div>
       </div>
       <div class="card">
-        <label>Gastos por categoría</label>
+        <div class="card-head"><label>Gastos por categoría</label></div>
         <div class="chart-box"><canvas id="chartCats"></canvas></div>
       </div>
+    </div>
+
+    <!-- NUEVA GRÁFICA 1: TENDENCIA CON MEDIA 3M Y MEDIA DEL PERIODO -->
+    <div class="card">
+      <div class="card-head">
+        <label>Tendencia de gastos vs Media 3M y Media del periodo</label>
+        <select id="trendCat" style="width:auto;min-width:190px;">
+          <option value="__TOTAL__">Total de gastos</option>
+        </select>
+      </div>
+      <div class="chart-box-tall"><canvas id="chartTrend"></canvas></div>
+    </div>
+
+    <!-- NUEVA GRÁFICA 2: COMPARATIVA INTERANUAL (AÑOS Y MESES ACTIVABLES) -->
+    <div class="card">
+      <div class="card-head">
+        <label>Comparativa interanual (elige años y meses)</label>
+        <select id="compCat" style="width:auto;min-width:190px;">
+          <option value="__TOTAL__">Total de gastos</option>
+        </select>
+      </div>
+      <label style="margin-bottom:2px;">Años:</label>
+      <div id="compYears" class="chip-group"></div>
+      <label style="margin-bottom:2px;">Meses:</label>
+      <div id="compMonths" class="chip-group"></div>
+      <div class="chart-box-tall"><canvas id="chartCompare"></canvas></div>
     </div>
   </section>
 
@@ -186,6 +230,14 @@
   <section id="tab-movimientos" class="view">
     <div class="card">
       <div class="filters">
+        <div>
+          <label>Desde (Fecha contable)</label>
+          <input type="date" id="mFrom" />
+        </div>
+        <div>
+          <label>Hasta</label>
+          <input type="date" id="mTo" />
+        </div>
         <div style="grid-column: span 2;">
           <label>Buscar concepto, categoría o notas</label>
           <input type="text" id="fSearch" placeholder="Ej. limpieza, hipoteca, mercadona..." />
@@ -198,7 +250,7 @@
             <option value="moved">Con fecha contable movida</option>
           </select>
         </div>
-        <div style="display:flex;gap:8px;">
+        <div>
           <button class="btn secondary" id="btnExportCsv" style="width:100%;">Exportar CSV</button>
         </div>
       </div>
@@ -299,13 +351,13 @@
     <div class="grid-2">
       <div>
         <label>Categoría</label>
-        <input type="text" id="eCat" list="dlCats" placeholder="Ej. CASA" />
-        <datalist id="dlCats"></datalist>
+        <select id="eCatSel"></select>
+        <input type="text" id="eCatNew" placeholder="Escribe la nueva categoría..." style="display:none;margin-top:6px;" />
       </div>
       <div>
-        <label>Subcategoría (texto libre)</label>
-        <input type="text" id="eSub" list="dlSubs" placeholder="Ej. Limpieza" />
-        <datalist id="dlSubs"></datalist>
+        <label>Subcategoría (vinculada a categoría)</label>
+        <select id="eSubSel"></select>
+        <input type="text" id="eSubNew" placeholder="Escribe la nueva subcategoría..." style="display:none;margin-top:6px;" />
       </div>
     </div>
     <div class="grid-2">
@@ -332,17 +384,23 @@
 
 <script>
 const DEFAULT_SHEET_URL = ""; // Nunca hardcodear tu URL /exec real aquí
+const MONTH_NAMES = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+const PALETTE = ["#38bdf8","#fb7185","#34d399","#fbbf24","#a78bfa","#fb923c","#2dd4bf","#94a3b8","#f472b6"];
 
 let state = {
   movs: [],
   reglas: [],
   pendingImport: [],
   editingId: null,
-  aiSuggestions: {}
+  aiSuggestions: {},
+  compSelectedYears: new Set(),
+  compSelectedMonths: new Set(["01","02","03","04","05","06","07","08","09","10","11","12"])
 };
 
 let chartMonthly = null;
 let chartCats = null;
+let chartTrend = null;
+let chartCompare = null;
 
 // --- Navegación registrada lo primero ---
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -352,6 +410,15 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.classList.add("active");
     const target = document.getElementById("tab-" + btn.dataset.tab);
     if (target) target.classList.add("active");
+  });
+});
+
+// Abrir calendario al hacer clic en cualquier parte del input[type=date]
+document.querySelectorAll('input[type="date"]').forEach(el => {
+  el.addEventListener("click", () => {
+    if (typeof el.showPicker === "function") {
+      try { el.showPicker(); } catch {}
+    }
   });
 });
 
@@ -416,6 +483,7 @@ async function postToSheets(payload) {
   return await res.json();
 }
 
+// --- Helpers de negocio ---
 function isUncategorized(m) {
   const cat = (m.categoria || "").trim().toUpperCase();
   const sub = (m.subcategoria || "").trim().toUpperCase();
@@ -424,8 +492,26 @@ function isUncategorized(m) {
          (cat === "OTRO" && !sub);
 }
 
-// --- Utilidades de filtrado ---
 function effDate(m) { return m.fechaContable || m.fecha || ""; }
+
+function getCatSubMap() {
+  const map = {};
+  for (const m of state.movs) {
+    const c = (m.categoria || "").trim();
+    const s = (m.subcategoria || "").trim();
+    if (!c || c.toUpperCase() === "SIN CATEGORIZAR") continue;
+    if (!map[c]) map[c] = new Set();
+    if (s) map[c].add(s);
+  }
+  for (const r of state.reglas) {
+    const c = (r.categoria || "").trim();
+    const s = (r.subcategoria || "").trim();
+    if (!c) continue;
+    if (!map[c]) map[c] = new Set();
+    if (s) map[c].add(s);
+  }
+  return map;
+}
 
 function getFilteredMovs() {
   const from = document.getElementById("fFrom").value;
@@ -451,25 +537,69 @@ function fmtEUR(n) {
   return new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(n);
 }
 
-// --- Renderizado ---
+// --- Renderizado general ---
 function refreshAll() {
   populateCategorySelects();
+  buildCompareChips();
   const filtered = getFilteredMovs();
   renderDashboard(filtered);
+  renderTrendChart(filtered);
+  renderCompareChart();
   renderMovimientos(filtered);
 }
 
 function populateCategorySelects() {
-  const cats = [...new Set(state.movs.map(m => m.categoria).filter(Boolean))].sort();
-  const subs = [...new Set(state.movs.map(m => m.subcategoria).filter(Boolean))].sort();
+  const cats = Object.keys(getCatSubMap()).sort();
 
-  const fCat = document.getElementById("fCat");
-  const prev = fCat.value;
-  fCat.innerHTML = '<option value="">Todas</option>' + cats.map(c => '<option value="' + c + '">' + c + '</option>').join("");
-  fCat.value = prev;
+  const fillKeep = (id, firstOpt) => {
+    const sel = document.getElementById(id);
+    const prev = sel.value;
+    sel.innerHTML = firstOpt + cats.map(c => '<option value="' + c + '">' + c + '</option>').join("");
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  };
 
-  document.getElementById("dlCats").innerHTML = cats.map(c => '<option value="' + c + '">').join("");
-  document.getElementById("dlSubs").innerHTML = subs.map(s => '<option value="' + s + '">').join("");
+  fillKeep("fCat", '<option value="">Todas</option>');
+  fillKeep("trendCat", '<option value="__TOTAL__">Total de gastos</option>');
+  fillKeep("compCat", '<option value="__TOTAL__">Total de gastos</option>');
+}
+
+function buildCompareChips() {
+  const years = [...new Set(state.movs.map(m => effDate(m).slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort();
+  if (state.compSelectedYears.size === 0 && years.length > 0) {
+    years.forEach(y => state.compSelectedYears.add(y));
+  }
+
+  const yWrap = document.getElementById("compYears");
+  yWrap.innerHTML = years.map(y =>
+    '<button type="button" class="chip ' + (state.compSelectedYears.has(y) ? "active" : "") + '" data-y="' + y + '">' + y + '</button>'
+  ).join("");
+  yWrap.querySelectorAll(".chip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const y = btn.dataset.y;
+      if (state.compSelectedYears.has(y)) state.compSelectedYears.delete(y);
+      else state.compSelectedYears.add(y);
+      btn.classList.toggle("active");
+      renderCompareChart();
+    });
+  });
+
+  const mWrap = document.getElementById("compMonths");
+  if (!mWrap.dataset.ready) {
+    mWrap.innerHTML = MONTH_NAMES.map((name, idx) => {
+      const code = String(idx + 1).padStart(2, "0");
+      return '<button type="button" class="chip month ' + (state.compSelectedMonths.has(code) ? "active" : "") + '" data-m="' + code + '">' + name + '</button>';
+    }).join("");
+    mWrap.querySelectorAll(".chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const m = btn.dataset.m;
+        if (state.compSelectedMonths.has(m)) state.compSelectedMonths.delete(m);
+        else state.compSelectedMonths.add(m);
+        btn.classList.toggle("active");
+        renderCompareChart();
+      });
+    });
+    mWrap.dataset.ready = "1";
+  }
 }
 
 function renderDashboard(list) {
@@ -517,17 +647,147 @@ function renderDashboard(list) {
   });
 
   const catEntries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const totalGasCat = catEntries.reduce((s, e) => s + e[1], 0);
   if (chartCats) chartCats.destroy();
   chartCats = new Chart(document.getElementById("chartCats"), {
     type: "doughnut",
     data: {
       labels: catEntries.map(e => e[0]),
-      datasets: [{ data: catEntries.map(e => e[1]), backgroundColor: ["#38bdf8","#fb7185","#34d399","#fbbf24","#a78bfa","#fb923c","#2dd4bf","#94a3b8","#f472b6"] }]
+      datasets: [{ data: catEntries.map(e => e[1]), backgroundColor: PALETTE }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { position: "bottom", labels: { color: "#cbd5e1", boxWidth: 10 } } }
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#cbd5e1", boxWidth: 10 } },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) {
+              const val = ctx.parsed || 0;
+              const pct = totalGasCat > 0 ? ((val / totalGasCat) * 100).toFixed(1) : "0.0";
+              return ctx.label + ": " + fmtEUR(val) + " (" + pct + "%)";
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+function renderTrendChart(list) {
+  if (typeof Chart === "undefined") return;
+  const selCat = document.getElementById("trendCat").value;
+  const byMonth = {};
+
+  for (const m of list) {
+    if (m.importe >= 0) continue;
+    if (selCat !== "__TOTAL__" && m.categoria !== selCat) continue;
+    const ym = effDate(m).slice(0, 7);
+    if (!ym) continue;
+    byMonth[ym] = (byMonth[ym] || 0) + Math.abs(m.importe);
+  }
+
+  const months = Object.keys(byMonth).sort();
+  const vals = months.map(m => Number(byMonth[m].toFixed(2)));
+  const ma3 = vals.map((_, i) => {
+    const start = Math.max(0, i - 2);
+    const slice = vals.slice(start, i + 1);
+    return Number((slice.reduce((a, b) => a + b, 0) / slice.length).toFixed(2));
+  });
+  const avg = vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)) : 0;
+  const avgLine = vals.map(() => avg);
+
+  if (chartTrend) chartTrend.destroy();
+  chartTrend = new Chart(document.getElementById("chartTrend"), {
+    type: "line",
+    data: {
+      labels: months,
+      datasets: [
+        {
+          label: selCat === "__TOTAL__" ? "Gasto mensual" : selCat,
+          data: vals,
+          borderColor: "#fb7185",
+          backgroundColor: "rgba(251, 113, 133, 0.14)",
+          fill: true,
+          tension: 0.25,
+          borderWidth: 2.5,
+          pointRadius: 3
+        },
+        {
+          label: "Media móvil 3M",
+          data: ma3,
+          borderColor: "#fbbf24",
+          borderDash: [5, 5],
+          borderWidth: 2,
+          fill: false,
+          pointRadius: 0,
+          tension: 0.25
+        },
+        {
+          label: "Media periodo (" + fmtEUR(avg) + ")",
+          data: avgLine,
+          borderColor: "#38bdf8",
+          borderDash: [8, 4],
+          borderWidth: 1.8,
+          fill: false,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: "#cbd5e1" } } },
+      scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } }
+    }
+  });
+}
+
+function renderCompareChart() {
+  if (typeof Chart === "undefined") return;
+  const selCat = document.getElementById("compCat").value;
+  const cuenta = document.getElementById("fCuenta").value;
+  const incExc = document.getElementById("fExc").checked;
+  const incTrasp = document.getElementById("fTrasp").checked;
+
+  const years = [...state.compSelectedYears].sort();
+  const months = [...state.compSelectedMonths].sort();
+
+  const matrix = {};
+  for (const m of state.movs) {
+    if (m.importe >= 0) continue;
+    if (cuenta && m.cuenta !== cuenta) continue;
+    if (!incExc && m.excepcional === "Sí") continue;
+    if (!incTrasp && m.tipo === "Traspaso") continue;
+    if (selCat !== "__TOTAL__" && m.categoria !== selCat) continue;
+
+    const d = effDate(m);
+    const y = d.slice(0, 4);
+    const mo = d.slice(5, 7);
+    if (!state.compSelectedYears.has(y) || !state.compSelectedMonths.has(mo)) continue;
+
+    if (!matrix[y]) matrix[y] = {};
+    matrix[y][mo] = (matrix[y][mo] || 0) + Math.abs(m.importe);
+  }
+
+  const datasets = years.map((y, idx) => ({
+    label: y,
+    data: months.map(mo => Number(((matrix[y] && matrix[y][mo]) || 0).toFixed(2))),
+    backgroundColor: PALETTE[idx % PALETTE.length]
+  }));
+
+  if (chartCompare) chartCompare.destroy();
+  chartCompare = new Chart(document.getElementById("chartCompare"), {
+    type: "bar",
+    data: {
+      labels: months.map(mo => MONTH_NAMES[parseInt(mo, 10) - 1]),
+      datasets
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: "#cbd5e1" } } },
+      scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } }
     }
   });
 }
@@ -550,7 +810,7 @@ function renderMovimientos(list) {
     const isUncat = isUncategorized(m);
     const aiSug = state.aiSuggestions[m.id];
     const badge = isUncat
-      ? (aiSug ? '<span class="badge ai">IA: ' + aiSug.categoria + ' · ' + aiSug.subcategoria + '</span>' : '<span class="badge uncat">Sin categorizar</span>')
+      ? (aiSug ? '<span class="badge ai">IA: ' + aiSug.categoria + ' · ' + aiSug.subcategoria + '</span>' : '<span class="badge uncat">' + (m.categoria ? m.categoria + ' · ' : '') + 'Sin clasificar</span>')
       : '<span class="badge">' + m.categoria + (m.subcategoria ? " · " + m.subcategoria : "") + '</span>';
     const movedTag = m.fechaContable ? ' <span class="badge moved">orig ' + m.fecha + '</span>' : "";
     const safeId = String(m.id).replaceAll('"', '&quot;');
@@ -568,7 +828,57 @@ function renderMovimientos(list) {
   });
 }
 
-// --- Modal Edición ---
+// --- Modal Edición (Categoría/Subcategoría vinculadas con <select>) ---
+function populateModalSubs(cat, selectedSub = "") {
+  const map = getCatSubMap();
+  const subs = cat && map[cat] ? [...map[cat]].sort() : [];
+  const subSel = document.getElementById("eSubSel");
+  const subNew = document.getElementById("eSubNew");
+
+  subSel.innerHTML = '<option value="">(Ninguna)</option>' +
+    subs.map(s => '<option value="' + s + '">' + s + '</option>').join("") +
+    '<option value="__NEW__">+ Nueva subcategoría...</option>';
+
+  if (selectedSub && subs.includes(selectedSub)) {
+    subSel.value = selectedSub;
+    subNew.style.display = "none";
+    subNew.value = "";
+  } else if (selectedSub) {
+    subSel.value = "__NEW__";
+    subNew.style.display = "block";
+    subNew.value = selectedSub;
+  } else {
+    subSel.value = "";
+    subNew.style.display = "none";
+    subNew.value = "";
+  }
+}
+
+document.getElementById("eCatSel").addEventListener("change", (e) => {
+  const val = e.target.value;
+  const catNew = document.getElementById("eCatNew");
+  if (val === "__NEW__") {
+    catNew.style.display = "block";
+    catNew.focus();
+    populateModalSubs("", "");
+  } else {
+    catNew.style.display = "none";
+    catNew.value = "";
+    populateModalSubs(val, "");
+  }
+});
+
+document.getElementById("eSubSel").addEventListener("change", (e) => {
+  const subNew = document.getElementById("eSubNew");
+  if (e.target.value === "__NEW__") {
+    subNew.style.display = "block";
+    subNew.focus();
+  } else {
+    subNew.style.display = "none";
+    subNew.value = "";
+  }
+});
+
 function openEditModal(id) {
   const m = state.movs.find(x => x.id === id);
   if (!m) return;
@@ -578,8 +888,34 @@ function openEditModal(id) {
   document.getElementById("editConcept").textContent = m.fecha + " · " + m.cuenta + " · " + fmtEUR(m.importe) + " — " + m.concepto;
   document.getElementById("eTipo").value = ai?.tipo || m.tipo || "Gasto";
   document.getElementById("eExc").value = m.excepcional || "No";
-  document.getElementById("eCat").value = ai?.categoria || (m.categoria === "Sin categorizar" ? "" : m.categoria);
-  document.getElementById("eSub").value = ai?.subcategoria || m.subcategoria || "";
+
+  const cats = Object.keys(getCatSubMap()).sort();
+  const catSel = document.getElementById("eCatSel");
+  const catNew = document.getElementById("eCatNew");
+  catSel.innerHTML = '<option value="">— Elige categoría —</option>' +
+    cats.map(c => '<option value="' + c + '">' + c + '</option>').join("") +
+    '<option value="__NEW__">+ Nueva categoría...</option>';
+
+  const targetCat = ai?.categoria || (m.categoria === "Sin categorizar" ? "" : m.categoria) || "";
+  const targetSub = ai?.subcategoria || m.subcategoria || "";
+
+  if (targetCat && cats.includes(targetCat)) {
+    catSel.value = targetCat;
+    catNew.style.display = "none";
+    catNew.value = "";
+    populateModalSubs(targetCat, targetSub);
+  } else if (targetCat) {
+    catSel.value = "__NEW__";
+    catNew.style.display = "block";
+    catNew.value = targetCat;
+    populateModalSubs("", targetSub);
+  } else {
+    catSel.value = "";
+    catNew.style.display = "none";
+    catNew.value = "";
+    populateModalSubs("", "");
+  }
+
   document.getElementById("eFechaCont").value = m.fechaContable || "";
   document.getElementById("eNotas").value = m.notas || "";
   document.getElementById("eRuleKw").value = "";
@@ -595,10 +931,15 @@ async function saveEdit(forceTraspaso = false) {
   const m = state.movs.find(x => x.id === state.editingId);
   if (!m) return;
 
+  const catSelVal = document.getElementById("eCatSel").value;
+  const subSelVal = document.getElementById("eSubSel").value;
+  const finalCat = catSelVal === "__NEW__" ? document.getElementById("eCatNew").value.trim() : catSelVal;
+  const finalSub = subSelVal === "__NEW__" ? document.getElementById("eSubNew").value.trim() : subSelVal;
+
   m.tipo = forceTraspaso ? "Traspaso" : document.getElementById("eTipo").value;
   m.excepcional = document.getElementById("eExc").value;
-  m.categoria = document.getElementById("eCat").value.trim() || (forceTraspaso ? "TRASPASO" : "Sin categorizar");
-  m.subcategoria = document.getElementById("eSub").value.trim();
+  m.categoria = finalCat || (forceTraspaso ? "TRASPASO" : "Sin categorizar");
+  m.subcategoria = finalSub;
   m.fechaContable = document.getElementById("eFechaCont").value;
   m.notas = document.getElementById("eNotas").value.trim();
   m.origen = "Manual";
@@ -638,7 +979,7 @@ async function runAiSuggest() {
     document.getElementById("aiStatus").textContent = "No hay movimientos sin categorizar.";
     return;
   }
-  const cats = [...new Set(state.movs.map(m => m.categoria).filter(c => c && c !== "Sin categorizar"))];
+  const cats = Object.keys(getCatSubMap());
   document.getElementById("aiStatus").textContent = "Consultando IA para " + pending.length + " movimientos...";
 
   const prompt = 'Categoriza estos movimientos bancarios en JSON (array de objetos con id, tipo ["Gasto"|"Ingreso"|"Traspaso"], categoria [preferiblemente de: ' + cats.join(", ") + '], subcategoria [breve texto libre]).\nMovimientos:\n' +
@@ -674,7 +1015,7 @@ function applyRules(concepto) {
       return { tipo: r.tipo, categoria: r.categoria, subcategoria: r.subcategoria, excepcional: r.excepcional, origen: "Regla" };
     }
   }
-  return { tipo: "Gasto", categoria: "Sin categorizar", subcategoria: "", excepcional: "No", origen: "Sin regla" };
+  return { tipo: "Gasto", categoria: "OTRO", subcategoria: "Sin clasificar", excepcional: "No", origen: "Sin regla" };
 }
 
 function parseCsvLine(line, sep = ",") {
@@ -748,12 +1089,27 @@ function handleFileSelect(input, source) {
   reader.readAsText(file);
 }
 
+// --- Sincronizar fechas entre Dashboard y Movimientos ---
+function syncDateInputs(srcId, dstId) {
+  document.getElementById(srcId).addEventListener("input", (e) => {
+    document.getElementById(dstId).value = e.target.value;
+    refreshAll();
+  });
+}
+syncDateInputs("fFrom", "mFrom");
+syncDateInputs("mFrom", "fFrom");
+syncDateInputs("fTo", "mTo");
+syncDateInputs("mTo", "fTo");
+
 // --- Eventos UI ---
-["fFrom","fTo","fCuenta","fCat","fExc","fTrasp","fSearch","fState"].forEach(id => {
+["fCuenta","fCat","fExc","fTrasp","fSearch","fState"].forEach(id => {
   document.getElementById(id).addEventListener("input", refreshAll);
 });
+document.getElementById("trendCat").addEventListener("change", () => renderTrendChart(getFilteredMovs()));
+document.getElementById("compCat").addEventListener("change", renderCompareChart);
+
 document.getElementById("btnResetFilters").addEventListener("click", () => {
-  ["fFrom","fTo","fCuenta","fCat"].forEach(id => document.getElementById(id).value = "");
+  ["fFrom","fTo","mFrom","mTo","fCuenta","fCat"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("fExc").checked = false;
   document.getElementById("fTrasp").checked = false;
   refreshAll();
