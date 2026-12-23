@@ -247,6 +247,8 @@
           <select id="fState">
             <option value="">Todos</option>
             <option value="uncat">Solo sin categorizar</option>
+            <option value="ai_pending">Con sugerencia IA (pendientes)</option>
+            <option value="no_ai">Sin categorizar y sin sugerencia IA</option>
             <option value="moved">Con fecha contable movida</option>
           </select>
         </div>
@@ -255,7 +257,7 @@
         </div>
       </div>
       <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button class="btn" id="btnAiSuggest">Sugerir pendientes con IA</button>
+        <button class="btn" id="btnAiSuggest">Sugerir / recalcular con IA</button>
         <span id="aiStatus" class="status-bar"></span>
       </div>
     </div>
@@ -426,6 +428,12 @@ document.querySelectorAll('input[type="date"]').forEach(el => {
 function loadLocal() {
   document.getElementById("cfgUrl").value = localStorage.getItem("sheet_url") || DEFAULT_SHEET_URL;
   document.getElementById("cfgAiKey").value = localStorage.getItem("gemini_key") || "";
+
+  const savedAi = localStorage.getItem("gastos_ai_suggestions");
+  if (savedAi) {
+    try { state.aiSuggestions = JSON.parse(savedAi) || {}; } catch { state.aiSuggestions = {}; }
+  }
+
   const cached = localStorage.getItem("gastos_cache");
   if (cached) {
     try {
@@ -446,6 +454,10 @@ function saveLocalCache() {
   }));
 }
 
+function saveAiSuggestions() {
+  localStorage.setItem("gastos_ai_suggestions", JSON.stringify(state.aiSuggestions));
+}
+
 function setStatus(msg) {
   document.getElementById("statusBar").textContent = msg;
 }
@@ -464,6 +476,18 @@ async function syncFromSheets() {
     if (!data.ok) throw new Error(data.error || "Error al leer Sheets");
     state.movs = data.movimientos || [];
     state.reglas = data.reglas || [];
+
+    // Limpiar sugerencias IA de movimientos que ya estén clasificados en Sheets
+    const uncatIds = new Set(state.movs.filter(isUncategorized).map(m => m.id));
+    let cleaned = false;
+    for (const id of Object.keys(state.aiSuggestions)) {
+      if (!uncatIds.has(id)) {
+        delete state.aiSuggestions[id];
+        cleaned = true;
+      }
+    }
+    if (cleaned) saveAiSuggestions();
+
     saveLocalCache();
     setStatus("Sincronizado: " + state.movs.length + " movs · " + state.reglas.length + " reglas");
     refreshAll();
@@ -531,6 +555,24 @@ function getFilteredMovs() {
     if (!incTrasp && m.tipo === "Traspaso") return false;
     return true;
   });
+}
+
+function getMovimientosTabList(baseList) {
+  const q = document.getElementById("fSearch").value.toLowerCase().trim();
+  const st = document.getElementById("fState").value;
+
+  return baseList
+    .filter(m => {
+      if (q && !(m.concepto + " " + m.categoria + " " + m.subcategoria + " " + m.notas).toLowerCase().includes(q)) return false;
+      const isUncat = isUncategorized(m);
+      const hasAi = Boolean(state.aiSuggestions[m.id]);
+      if (st === "uncat" && !isUncat) return false;
+      if (st === "ai_pending" && !(isUncat && hasAi)) return false;
+      if (st === "no_ai" && !(isUncat && !hasAi)) return false;
+      if (st === "moved" && !m.fechaContable) return false;
+      return true;
+    })
+    .sort((a, b) => effDate(b).localeCompare(effDate(a)));
 }
 
 function fmtEUR(n) {
@@ -798,17 +840,13 @@ function renderCompareChart() {
 }
 
 function renderMovimientos(list) {
-  const q = document.getElementById("fSearch").value.toLowerCase().trim();
-  const st = document.getElementById("fState").value;
+  const filtered = getMovimientosTabList(list);
 
-  const filtered = list
-    .filter(m => {
-      if (q && !(m.concepto + " " + m.categoria + " " + m.subcategoria + " " + m.notas).toLowerCase().includes(q)) return false;
-      if (st === "uncat" && !isUncategorized(m)) return false;
-      if (st === "moved" && !m.fechaContable) return false;
-      return true;
-    })
-    .sort((a, b) => effDate(b).localeCompare(effDate(a)));
+  const aiCount = state.movs.filter(m => isUncategorized(m) && state.aiSuggestions[m.id]).length;
+  const aiStatusEl = document.getElementById("aiStatus");
+  if (!aiStatusEl.textContent.startsWith("Consultando") && !aiStatusEl.textContent.startsWith("Error IA")) {
+    aiStatusEl.textContent = aiCount > 0 ? aiCount + " sugerencias IA guardadas (pendientes de revisar)" : "";
+  }
 
   const tbody = document.getElementById("movTbody");
   tbody.innerHTML = filtered.slice(0, 300).map(m => {
@@ -949,6 +987,7 @@ async function saveEdit(forceTraspaso = false) {
   m.notas = document.getElementById("eNotas").value.trim();
   m.origen = "Manual";
   delete state.aiSuggestions[m.id];
+  saveAiSuggestions();
 
   const kw = document.getElementById("eRuleKw").value.trim().toUpperCase();
   saveLocalCache();
@@ -972,19 +1011,29 @@ async function saveEdit(forceTraspaso = false) {
   }
 }
 
-// --- IA opcional (Gemini API) ---
+// --- IA opcional (Gemini API) con persistencia y recálculo según filtro ---
 async function runAiSuggest() {
   const key = (localStorage.getItem("gemini_key") || "").trim();
   if (!key) {
     document.getElementById("aiStatus").textContent = "Añade tu Gemini API Key en Ajustes primero.";
     return;
   }
-  const pending = state.movs
-    .filter(m => isUncategorized(m) && !state.aiSuggestions[m.id])
-    .slice(0, 50);
+
+  const st = document.getElementById("fState").value;
+  const visibleUncat = getMovimientosTabList(getFilteredMovs()).filter(isUncategorized);
+
+  // Si el usuario filtra por "ai_pending" o "uncat", recalculamos sobre los visibles (permite refrescar sugerencias)
+  let pending = [];
+  if (st === "ai_pending" || st === "uncat") {
+    pending = visibleUncat.slice(0, 50);
+  } else {
+    // En "no_ai" o "Todos", priorizamos los que aún no tienen sugerencia; si todos tienen, recalculamos los primeros 50
+    const withoutAi = visibleUncat.filter(m => !state.aiSuggestions[m.id]);
+    pending = (withoutAi.length > 0 ? withoutAi : visibleUncat).slice(0, 50);
+  }
 
   if (!pending.length) {
-    document.getElementById("aiStatus").textContent = "No hay más movimientos sin sugerencia.";
+    document.getElementById("aiStatus").textContent = "No hay movimientos sin categorizar en el filtro actual.";
     return;
   }
 
@@ -1023,7 +1072,8 @@ async function runAiSuggest() {
     for (const s of suggestions) {
       if (s.id) state.aiSuggestions[s.id] = s;
     }
-    document.getElementById("aiStatus").textContent = suggestions.length + " sugerencias listas. Haz clic en cada fila para aceptar.";
+    saveAiSuggestions();
+    document.getElementById("aiStatus").textContent = suggestions.length + " sugerencias guardadas. Haz clic en cada fila para aceptar.";
     refreshAll();
   } catch (e) {
     document.getElementById("aiStatus").textContent = "Error IA: " + e.message;
