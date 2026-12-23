@@ -545,7 +545,7 @@ function renderMovimientos(list) {
       ? (aiSug ? '<span class="badge ai">IA: ' + aiSug.categoria + ' · ' + aiSug.subcategoria + '</span>' : '<span class="badge uncat">Sin categorizar</span>')
       : '<span class="badge">' + m.categoria + (m.subcategoria ? " · " + m.subcategoria : "") + '</span>';
     const movedTag = m.fechaContable ? ' <span class="badge moved">orig ' + m.fecha + '</span>' : "";
-    const safeId = String(m.id).replaceAll('"', """);
+    const safeId = String(m.id).replaceAll('"', '&quot;');
     return '<tr class="mov-row" data-id="' + safeId + '">' +
       '<td style="white-space:nowrap;">' + effDate(m) + movedTag + '</td>' +
       '<td>' + m.cuenta + '</td>' +
