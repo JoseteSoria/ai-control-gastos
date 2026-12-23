@@ -979,15 +979,30 @@ async function runAiSuggest() {
     document.getElementById("aiStatus").textContent = "Añade tu Gemini API Key en Ajustes primero.";
     return;
   }
-  const pending = state.movs.filter(isUncategorized).slice(0, 25);
+  const pending = state.movs
+    .filter(m => isUncategorized(m) && !state.aiSuggestions[m.id])
+    .slice(0, 50);
+
   if (!pending.length) {
-    document.getElementById("aiStatus").textContent = "No hay movimientos sin categorizar.";
+    document.getElementById("aiStatus").textContent = "No hay más movimientos sin sugerencia.";
     return;
   }
-  const cats = Object.keys(getCatSubMap());
+
+  const rawMap = getCatSubMap();
+  const catSubMap = {};
+  for (const [c, set] of Object.entries(rawMap)) {
+    if (c.toUpperCase() === "OTRO" && set.size === 0) continue;
+    catSubMap[c] = [...set].sort();
+  }
+
   document.getElementById("aiStatus").textContent = "Consultando IA para " + pending.length + " movimientos...";
 
-  const prompt = 'Categoriza estos movimientos bancarios en JSON (array de objetos con id, tipo ["Gasto"|"Ingreso"|"Traspaso"], categoria [preferiblemente de: ' + cats.join(", ") + '], subcategoria [breve texto libre]).\nMovimientos:\n' +
+  const prompt =
+    "Categoriza estos movimientos bancarios devolviendo un array JSON de objetos con las claves: " +
+    'id, tipo ("Gasto"|"Ingreso"|"Traspaso"), categoria, subcategoria.\n' +
+    "REGLA ESTRICTA: usa EXCLUSIVAMENTE combinaciones exactas de categoria y subcategoria del siguiente diccionario (NO inventes categorías ni subcategorías nuevas):\n" +
+    JSON.stringify(catSubMap) + "\n" +
+    "Movimientos:\n" +
     JSON.stringify(pending.map(p => ({ id: p.id, concepto: p.concepto, importe: p.importe })));
 
   try {
