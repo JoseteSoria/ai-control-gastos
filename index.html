@@ -416,6 +416,14 @@ async function postToSheets(payload) {
   return await res.json();
 }
 
+function isUncategorized(m) {
+  const cat = (m.categoria || "").trim().toUpperCase();
+  const sub = (m.subcategoria || "").trim().toUpperCase();
+  return !cat || cat === "SIN CATEGORIZAR" || cat === "SIN CLASIFICAR" ||
+         sub === "SIN CLASIFICAR" || sub === "SIN CATEGORIZAR" ||
+         (cat === "OTRO" && !sub);
+}
+
 // --- Utilidades de filtrado ---
 function effDate(m) { return m.fechaContable || m.fecha || ""; }
 
