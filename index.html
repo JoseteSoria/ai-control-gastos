@@ -182,9 +182,9 @@
     </div>
 
     <div class="kpis">
-      <div class="card kpi inc"><label>Ingresos</label><div class="val" id="kIng">0 €</div></div>
-      <div class="card kpi exp"><label>Gastos</label><div class="val" id="kGas">0 €</div></div>
-      <div class="card kpi net"><label>Balance neto</label><div class="val" id="kNet">0 €</div></div>
+      <div class="card kpi inc"><label>Ingresos medios / mes</label><div class="val" id="kIng">0 €</div></div>
+      <div class="card kpi exp"><label>Gastos medios / mes</label><div class="val" id="kGas">0 €</div></div>
+      <div class="card kpi net"><label>Ahorro medio / mes</label><div class="val" id="kNet">0 €</div></div>
       <div class="card kpi"><label>Sin categorizar</label><div class="val" id="kUncat" style="color:var(--amber)">0</div></div>
     </div>
 
@@ -330,9 +330,23 @@
       <input type="url" id="cfgUrl" placeholder="https://script.google.com/macros/s/.../exec" style="margin-bottom:12px;" />
 
       <label>Gemini API Key (opcional, solo para "Sugerir con IA")</label>
-      <input type="password" id="cfgAiKey" placeholder="AQ... o AIza..." style="margin-bottom:12px;" />
+      <input type="password" id="cfgAiKey" autocomplete="new-password" placeholder="AQ... o AIza..." style="margin-bottom:12px;" />
 
       <button class="btn" id="btnSaveCfg">Guardar ajustes y sincronizar</button>
+    </div>
+
+    <div class="card">
+      <h3>Reglas activas (vista rápida)</h3>
+      <p style="color:var(--muted);font-size:0.84rem;margin:6px 0 10px;">
+        Para editar o eliminar una regla (por ejemplo <code>CACHORRITA</code>), borra su fila en la pestaña <b>Reglas</b> de tu Google Sheet y pulsa <b>Sincronizar</b>.
+      </p>
+      <input type="text" id="rSearch" placeholder="Buscar regla..." style="margin-bottom:10px;" />
+      <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+        <table>
+          <thead><tr><th>Palabra clave</th><th>Tipo</th><th>Categoría · Subcategoría</th></tr></thead>
+          <tbody id="reglasTbody"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 </main>
@@ -378,12 +392,12 @@
       </div>
       <div>
         <label>Notas</label>
-        <input type="text" id="eNotas" placeholder="Ej. Neteado con otra cuenta" />
+        <input type="text" id="eNotas" autocomplete="off" placeholder="Ej. Neteado con otra cuenta" />
       </div>
     </div>
     <div style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border);">
       <label>¿Crear regla fija para futuros movimientos?</label>
-      <input type="text" id="eRuleKw" placeholder="Palabra clave en MAYÚSCULAS (opcional)" />
+      <input type="text" id="eRuleKw" autocomplete="off" placeholder="Palabra clave en MAYÚSCULAS (opcional)" />
     </div>
     <div class="modal-actions">
       <button class="btn danger" id="btnHideTrasp" style="margin-right:auto;">Ocultar como traspaso</button>
@@ -608,6 +622,7 @@ function refreshAll() {
   renderTrendChart(filtered);
   renderCompareChart();
   renderMovimientos();
+  renderReglas();
 }
 
 function populateCategorySelects() {
@@ -682,9 +697,10 @@ function renderDashboard(list) {
     }
   }
 
-  document.getElementById("kIng").textContent = fmtEUR(ing);
-  document.getElementById("kGas").textContent = fmtEUR(gas);
-  document.getElementById("kNet").textContent = fmtEUR(ing - gas);
+  const numMonths = Object.keys(byMonth).length || 1;
+  document.getElementById("kIng").textContent = fmtEUR(ing / numMonths);
+  document.getElementById("kGas").textContent = fmtEUR(gas / numMonths);
+  document.getElementById("kNet").textContent = fmtEUR((ing - gas) / numMonths);
   document.getElementById("kUncat").textContent = uncat;
 
   if (typeof Chart === "undefined") return;
@@ -892,6 +908,19 @@ function renderMovimientos() {
   });
 }
 
+function renderReglas() {
+  const tbody = document.getElementById("reglasTbody");
+  if (!tbody) return;
+  const q = (document.getElementById("rSearch")?.value || "").toLowerCase().trim();
+  const list = state.reglas.filter(r =>
+    !q || (r.keyword + " " + r.categoria + " " + r.subcategoria).toLowerCase().includes(q)
+  );
+  tbody.innerHTML = list.map(r =>
+    '<tr><td><code>' + (r.keyword || "") + '</code></td><td>' + (r.tipo || "") + '</td><td>' +
+    (r.categoria || "") + (r.subcategoria ? " · " + r.subcategoria : "") + '</td></tr>'
+  ).join("");
+}
+
 // --- Modal Edición (Categoría/Subcategoría vinculadas con <select>) ---
 function populateModalSubs(cat, selectedSub = "") {
   const map = getCatSubMap();
@@ -1025,6 +1054,7 @@ async function saveEdit(forceTraspaso = false) {
       });
       state.reglas.push({ keyword: kw, tipo: m.tipo, categoria: m.categoria, subcategoria: m.subcategoria, excepcional: m.excepcional });
       saveLocalCache();
+      renderReglas();
     }
     setStatus("Guardado en Sheets correctamente");
   } catch (e) {
@@ -1209,6 +1239,7 @@ syncDateInputs("mTo", "fTo");
 ["fCuenta","fCat","fExc","fTrasp","fSearch","fTipo","fState"].forEach(id => {
   document.getElementById(id).addEventListener("input", refreshAll);
 });
+document.getElementById("rSearch").addEventListener("input", renderReglas);
 document.getElementById("trendCat").addEventListener("change", () => renderTrendChart(getFilteredMovs()));
 document.getElementById("compCat").addEventListener("change", renderCompareChart);
 
