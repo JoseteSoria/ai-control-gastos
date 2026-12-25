@@ -78,6 +78,19 @@
     .kpi.inc .val { color: var(--green); }
     .kpi.exp .val { color: var(--red); }
     .kpi.net .val { color: var(--accent); }
+    /* Alertas automáticas */
+    .alerts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; margin-top: 8px; }
+    .alert-item {
+      background: var(--bg); border: 1px solid var(--border); border-left: 4px solid var(--muted);
+      border-radius: 10px; padding: 10px 12px; font-size: 0.84rem; cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .alert-item:hover { transform: translateY(-1px); border-color: var(--accent); }
+    .alert-item.up { border-left-color: var(--red); }
+    .alert-item.down { border-left-color: var(--green); }
+    .alert-item.ocio { border-left-color: var(--amber); }
+    .alert-title { font-weight: 700; display: flex; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+    .alert-sub { color: var(--muted); font-size: 0.79rem; line-height: 1.35; }
     .charts { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
     @media (max-width: 860px) { .charts { grid-template-columns: 1fr; } }
     .chart-box { position: relative; height: 295px; }
@@ -187,6 +200,15 @@
       <div class="card kpi exp"><label>Gastos medios / mes</label><div class="val" id="kGas">0 €</div></div>
       <div class="card kpi net"><label>Ahorro medio / mes</label><div class="val" id="kNet">0 €</div></div>
       <div class="card kpi"><label>Sin categorizar</label><div class="val" id="kUncat" style="color:var(--amber)">0</div></div>
+    </div>
+
+    <!-- ALERTAS AUTOMÁTICAS DE GASTO (SIN IA) -->
+    <div class="card" id="alertsCard" style="display:none;">
+      <div class="card-head" style="margin-bottom:4px;">
+        <label id="alertsTitle">Desviaciones de gasto detectadas</label>
+        <span class="status-bar">Haz clic en una alerta para filtrar esa categoría</span>
+      </div>
+      <div id="alertsGrid" class="alerts-grid"></div>
     </div>
 
     <div class="charts">
@@ -642,6 +664,7 @@ function refreshAll() {
   buildCompareChips();
   const filtered = getFilteredMovs();
   renderDashboard(filtered);
+  renderAlerts(filtered);
   renderTrendChart(filtered);
   renderCompareChart();
   renderMovimientos();
@@ -702,6 +725,150 @@ function buildCompareChips() {
   }
 }
 
+// --- ALERTAS AUTOMÁTICAS DE GASTO (SIN IA) ---
+function renderAlerts(list) {
+  const card = document.getElementById("alertsCard");
+  const grid = document.getElementById("alertsGrid");
+  const titleEl = document.getElementById("alertsTitle");
+
+  const gastos = list.filter(m => m.tipo === "Gasto");
+  if (!gastos.length) {
+    card.style.display = "none";
+    return;
+  }
+
+  const now = new Date();
+  const currentYm = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+
+  const allYms = [...new Set(gastos.map(m => effDate(m).slice(0, 7)).filter(Boolean))].sort();
+  const closedYms = allYms.filter(ym => ym < currentYm);
+  if (closedYms.length < 2) {
+    card.style.display = "none";
+    return;
+  }
+
+  const lastClosedYm = closedYms[closedYms.length - 1];
+  const baselineYms = closedYms.slice(0, -1);
+  const numBase = baselineYms.length;
+  const baselineSet = new Set(baselineYms);
+
+  titleEl.textContent = "Desviaciones de gasto · Último mes cerrado (" + lastClosedYm + ") vs media previa";
+
+  const byCatLast = {};
+  const byCatBase = {};
+  const movsLastByCat = {};
+
+  for (const m of gastos) {
+    const ym = effDate(m).slice(0, 7);
+    const cat = m.categoria || "Sin categorizar";
+    const amt = -m.importe;
+    if (ym === lastClosedYm) {
+      byCatLast[cat] = (byCatLast[cat] || 0) + amt;
+      if (!movsLastByCat[cat]) movsLastByCat[cat] = [];
+      movsLastByCat[cat].push(m);
+    } else if (baselineSet.has(ym)) {
+      byCatBase[cat] = (byCatBase[cat] || 0) + amt;
+    }
+  }
+
+  const alerts = [];
+
+  // 1. Proyección del mes en curso ÚNICAMENTE para OCIO (al ser un gasto progresivo)
+  if (allYms.includes(currentYm) && now.getDate() >= 3) {
+    const ocioCurMovs = gastos.filter(m =>
+      effDate(m).slice(0, 7) === currentYm && (m.categoria || "").toUpperCase() === "OCIO"
+    );
+    const ocioCurSum = ocioCurMovs.reduce((s, m) => s + (-m.importe), 0);
+    const ocioBaseKey = Object.keys(byCatBase).find(k => k.toUpperCase() === "OCIO");
+    const ocioAvg = ocioBaseKey ? byCatBase[ocioBaseKey] / numBase : 0;
+
+    if (ocioAvg > 0 && ocioCurSum > 0) {
+      const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const projected = (ocioCurSum / now.getDate()) * daysInMonth;
+      const diffProj = projected - ocioAvg;
+      if (diffProj > 30 && (diffProj / ocioAvg) > 0.15) {
+        alerts.push({
+          cat: ocioBaseKey,
+          cls: "ocio",
+          score: diffProj + 50,
+          head: "OCIO (proyección " + currentYm + ")",
+          badge: "~" + fmtEUR(projected),
+          badgeColor: "var(--amber)",
+          sub: "Llevas " + fmtEUR(ocioCurSum) + " al día " + now.getDate() + ". Al ritmo actual superarás tu media (" + fmtEUR(ocioAvg) + "/mes) en " + fmtEUR(diffProj) + "."
+        });
+      }
+    }
+  }
+
+  // 2. Desviaciones del último mes cerrado vs media previa (solo categorías con cambio >= 20% y >= 30 €)
+  const cats = new Set([...Object.keys(byCatLast), ...Object.keys(byCatBase)]);
+  for (const cat of cats) {
+    const lastVal = byCatLast[cat] || 0;
+    const baseAvg = (byCatBase[cat] || 0) / numBase;
+    if (baseAvg < 10 && lastVal < 30) continue;
+
+    const diff = lastVal - baseAvg;
+    const pct = baseAvg > 0 ? (diff / baseAvg) * 100 : 100;
+
+    if (Math.abs(diff) < 30 || Math.abs(pct) < 20) continue;
+
+    const isUp = diff > 0;
+    let detail = fmtEUR(lastVal) + " vs " + fmtEUR(baseAvg) + "/mes de media. ";
+
+    if (isUp && movsLastByCat[cat]) {
+      const negs = movsLastByCat[cat].filter(m => m.importe < 0).sort((a, b) => a.importe - b.importe);
+      if (negs.length > 0) {
+        const biggest = negs[0];
+        const bigAmt = Math.abs(biggest.importe);
+        if (bigAmt >= diff * 0.55) {
+          detail += "Pico único: " + biggest.concepto.slice(0, 26) + " (" + fmtEUR(bigAmt) + ").";
+        } else {
+          detail += "Subida por frecuencia (" + negs.length + " cargos en el mes).";
+        }
+      }
+    } else if (!isUp) {
+      detail += "Has ahorrado " + fmtEUR(Math.abs(diff)) + " respecto a tu media.";
+    }
+
+    alerts.push({
+      cat,
+      cls: isUp ? "up" : "down",
+      score: Math.abs(diff),
+      head: cat,
+      badge: (isUp ? "+" : "") + Math.round(pct) + "%",
+      badgeColor: isUp ? "var(--red)" : "var(--green)",
+      sub: detail
+    });
+  }
+
+  alerts.sort((a, b) => b.score - a.score);
+  const topAlerts = alerts.slice(0, 6);
+
+  if (!topAlerts.length) {
+    card.style.display = "none";
+    return;
+  }
+
+  card.style.display = "block";
+  grid.innerHTML = topAlerts.map(a =>
+    '<div class="alert-item ' + a.cls + '" data-cat="' + a.cat.replaceAll('"', '&quot;') + '">' +
+      '<div class="alert-title"><span>' + a.head + '</span><span style="color:' + a.badgeColor + ';">' + a.badge + '</span></div>' +
+      '<div class="alert-sub">' + a.sub + '</div>' +
+    '</div>'
+  ).join("");
+
+  grid.querySelectorAll(".alert-item").forEach(el => {
+    el.addEventListener("click", () => {
+      const targetCat = el.dataset.cat;
+      const sel = document.getElementById("fCat");
+      if ([...sel.options].some(o => o.value === targetCat)) {
+        sel.value = targetCat;
+        refreshAll();
+      }
+    });
+  });
+}
+
 function renderDashboard(list) {
   let ing = 0, gas = 0, uncat = 0;
   const selectedCat = document.getElementById("fCat").value;
@@ -727,7 +894,6 @@ function renderDashboard(list) {
       gas += gastoNeto;
       byMonth[ym].gas += gastoNeto;
     } else {
-      // Si tienes marcada la casilla "Mostrar traspasos" o filtrado por Traspaso, los clasificamos por signo para que se vean
       if (m.importe >= 0) { ing += m.importe; byMonth[ym].ing += m.importe; }
       else { gas += Math.abs(m.importe); byMonth[ym].gas += Math.abs(m.importe); }
     }
@@ -1143,7 +1309,6 @@ async function runAiSuggest() {
     catSubMap[c] = validSubs;
   }
 
-  // 1. Recopilar historial clasificado (ordenado de más reciente a más antiguo)
   const sortedHistory = [...state.movs]
     .filter(m => !isUncategorized(m) && m.tipo !== "Traspaso" && m.concepto)
     .sort((a, b) => effDate(b).localeCompare(effDate(a)));
@@ -1154,7 +1319,6 @@ async function runAiSuggest() {
   const normConcept = (str) => (str || "").trim().toUpperCase().replace(/\s+/g, " ");
   const getTokens = (str) => normConcept(str).split(/[^A-Z0-9ÁÉÍÓÚÜÑ]+/).filter(w => w.length >= 4);
 
-  // 1a. Primero añadimos coincidencias directas por palabras clave con los movimientos pendientes
   const pendingTokens = new Set();
   for (const p of pending) {
     getTokens(p.concepto).forEach(t => pendingTokens.add(t));
@@ -1176,7 +1340,6 @@ async function runAiSuggest() {
     }
   }
 
-  // 1b. Completamos hasta 120 con los últimos conceptos únicos recientes
   for (const m of sortedHistory) {
     if (examples.length >= 120) break;
     const keyConcept = normConcept(m.concepto).slice(0, 40);
