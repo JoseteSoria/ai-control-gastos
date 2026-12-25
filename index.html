@@ -160,11 +160,12 @@
           <input type="date" id="fTo" />
         </div>
         <div>
-          <label>Cuenta</label>
-          <select id="fCuenta">
-            <option value="">Todas</option>
-            <option value="N26">N26</option>
-            <option value="SANT">Santander</option>
+          <label>Tipo de movimiento</label>
+          <select id="fDashTipo">
+            <option value="">Todos</option>
+            <option value="Gasto">Gasto</option>
+            <option value="Ingreso">Ingreso</option>
+            <option value="Traspaso">Traspaso (ocultos)</option>
           </select>
         </div>
         <div>
@@ -593,16 +594,16 @@ function getCatSubMap() {
 function getFilteredMovs(forceIncludeTrasp = false) {
   const from = document.getElementById("fFrom").value;
   const to = document.getElementById("fTo").value;
-  const cuenta = document.getElementById("fCuenta").value;
+  const tipoFilter = document.getElementById("fDashTipo").value;
   const cat = document.getElementById("fCat").value;
   const incExc = document.getElementById("fExc").checked;
-  const incTrasp = forceIncludeTrasp || document.getElementById("fTrasp").checked;
+  const incTrasp = forceIncludeTrasp || tipoFilter === "Traspaso" || document.getElementById("fTrasp").checked;
 
   return state.movs.filter(m => {
     const d = effDate(m);
     if (from && d < from) return false;
     if (to && d > to) return false;
-    if (cuenta && m.cuenta !== cuenta) return false;
+    if (tipoFilter && m.tipo !== tipoFilter) return false;
     if (cat && m.categoria !== cat) return false;
     if (!incExc && m.excepcional === "Sí") return false;
     if (!incTrasp && m.tipo === "Traspaso") return false;
@@ -726,7 +727,7 @@ function renderDashboard(list) {
       gas += gastoNeto;
       byMonth[ym].gas += gastoNeto;
     } else {
-      // Si tienes marcada la casilla "Mostrar traspasos", los clasificamos por signo para que se vean
+      // Si tienes marcada la casilla "Mostrar traspasos" o filtrado por Traspaso, los clasificamos por signo para que se vean
       if (m.importe >= 0) { ing += m.importe; byMonth[ym].ing += m.importe; }
       else { gas += Math.abs(m.importe); byMonth[ym].gas += Math.abs(m.importe); }
     }
@@ -874,7 +875,6 @@ function renderTrendChart(list) {
 function renderCompareChart() {
   if (typeof Chart === "undefined") return;
   const selCat = document.getElementById("compCat").value;
-  const cuenta = document.getElementById("fCuenta").value;
   const incExc = document.getElementById("fExc").checked;
   const incTrasp = document.getElementById("fTrasp").checked;
 
@@ -884,7 +884,6 @@ function renderCompareChart() {
   const matrix = {};
   for (const m of state.movs) {
     if (m.tipo !== "Gasto") continue;
-    if (cuenta && m.cuenta !== cuenta) continue;
     if (!incExc && m.excepcional === "Sí") continue;
     if (!incTrasp && m.tipo === "Traspaso") continue;
     if (selCat !== "__TOTAL__" && m.categoria !== selCat) continue;
@@ -1320,16 +1319,18 @@ function handleFileSelect(input, source) {
 }
 
 // --- Sincronizar controles entre Dashboard y Movimientos ---
-function syncDateInputs(srcId, dstId) {
+function syncInputValues(srcId, dstId) {
   document.getElementById(srcId).addEventListener("input", (e) => {
     document.getElementById(dstId).value = e.target.value;
     refreshAll();
   });
 }
-syncDateInputs("fFrom", "mFrom");
-syncDateInputs("mFrom", "fFrom");
-syncDateInputs("fTo", "mTo");
-syncDateInputs("mTo", "fTo");
+syncInputValues("fFrom", "mFrom");
+syncInputValues("mFrom", "fFrom");
+syncInputValues("fTo", "mTo");
+syncInputValues("mTo", "fTo");
+syncInputValues("fDashTipo", "fTipo");
+syncInputValues("fTipo", "fDashTipo");
 
 document.getElementById("fTrasp").addEventListener("change", (e) => {
   document.getElementById("mTrasp").checked = e.target.checked;
@@ -1341,7 +1342,7 @@ document.getElementById("mTrasp").addEventListener("change", (e) => {
 });
 
 // --- Eventos UI ---
-["fCuenta","fCat","fExc","fSearch","fTipo","fState"].forEach(id => {
+["fCat","fExc","fSearch","fState"].forEach(id => {
   document.getElementById(id).addEventListener("input", refreshAll);
 });
 document.getElementById("rSearch").addEventListener("input", renderReglas);
@@ -1349,7 +1350,7 @@ document.getElementById("trendCat").addEventListener("change", () => renderTrend
 document.getElementById("compCat").addEventListener("change", renderCompareChart);
 
 document.getElementById("btnResetFilters").addEventListener("click", () => {
-  ["fCuenta","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
+  ["fDashTipo","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("fExc").checked = false;
   document.getElementById("fTrasp").checked = false;
   document.getElementById("mTrasp").checked = false;
