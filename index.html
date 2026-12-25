@@ -265,7 +265,8 @@
           <button class="btn secondary" id="btnExportCsv" style="width:100%;">Exportar CSV</button>
         </div>
       </div>
-      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <div class="toggle-row" style="margin-top:12px;">
+        <label><input type="checkbox" id="mTrasp" /> Mostrar traspasos / neteados</label>
         <button class="btn" id="btnAiSuggest">Sugerir / recalcular con IA</button>
         <span id="aiStatus" class="status-bar"></span>
       </div>
@@ -427,6 +428,26 @@ let chartCats = null;
 let chartTrend = null;
 let chartCompare = null;
 
+// --- Fecha por defecto: últimos 12 meses ---
+function setDefaultLast12Months() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  const todayStr = `${y}-${m}-${d}`;
+
+  const fromDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+  const fy = fromDate.getFullYear();
+  const fm = String(fromDate.getMonth() + 1).padStart(2, "0");
+  const fd = String(fromDate.getDate()).padStart(2, "0");
+  const fromStr = `${fy}-${fm}-${fd}`;
+
+  document.getElementById("fFrom").value = fromStr;
+  document.getElementById("mFrom").value = fromStr;
+  document.getElementById("fTo").value = todayStr;
+  document.getElementById("mTo").value = todayStr;
+}
+
 // --- Navegación registrada lo primero ---
 document.querySelectorAll(".tab-btn").forEach(btn => {
   btn.addEventListener("click", () => {
@@ -449,6 +470,8 @@ document.querySelectorAll('input[type="date"]').forEach(el => {
 
 // --- Inicialización ---
 function loadLocal() {
+  setDefaultLast12Months();
+
   document.getElementById("cfgUrl").value = localStorage.getItem("sheet_url") || DEFAULT_SHEET_URL;
   document.getElementById("cfgAiKey").value = localStorage.getItem("gemini_key") || "";
 
@@ -500,7 +523,6 @@ async function syncFromSheets() {
     state.movs = data.movimientos || [];
     state.reglas = data.reglas || [];
 
-    // Limpiar sugerencias IA de movimientos que ya estén clasificados en Sheets
     const uncatIds = new Set(state.movs.filter(isUncategorized).map(m => m.id));
     let cleaned = false;
     for (const id of Object.keys(state.aiSuggestions)) {
@@ -1223,7 +1245,7 @@ function handleFileSelect(input, source) {
   reader.readAsText(file);
 }
 
-// --- Sincronizar fechas entre Dashboard y Movimientos ---
+// --- Sincronizar controles entre Dashboard y Movimientos ---
 function syncDateInputs(srcId, dstId) {
   document.getElementById(srcId).addEventListener("input", (e) => {
     document.getElementById(dstId).value = e.target.value;
@@ -1235,8 +1257,17 @@ syncDateInputs("mFrom", "fFrom");
 syncDateInputs("fTo", "mTo");
 syncDateInputs("mTo", "fTo");
 
+document.getElementById("fTrasp").addEventListener("change", (e) => {
+  document.getElementById("mTrasp").checked = e.target.checked;
+  refreshAll();
+});
+document.getElementById("mTrasp").addEventListener("change", (e) => {
+  document.getElementById("fTrasp").checked = e.target.checked;
+  refreshAll();
+});
+
 // --- Eventos UI ---
-["fCuenta","fCat","fExc","fTrasp","fSearch","fTipo","fState"].forEach(id => {
+["fCuenta","fCat","fExc","fSearch","fTipo","fState"].forEach(id => {
   document.getElementById(id).addEventListener("input", refreshAll);
 });
 document.getElementById("rSearch").addEventListener("input", renderReglas);
@@ -1244,9 +1275,11 @@ document.getElementById("trendCat").addEventListener("change", () => renderTrend
 document.getElementById("compCat").addEventListener("change", renderCompareChart);
 
 document.getElementById("btnResetFilters").addEventListener("click", () => {
-  ["fFrom","fTo","mFrom","mTo","fCuenta","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
+  ["fCuenta","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("fExc").checked = false;
   document.getElementById("fTrasp").checked = false;
+  document.getElementById("mTrasp").checked = false;
+  setDefaultLast12Months();
   refreshAll();
 });
 document.getElementById("btnSync").addEventListener("click", syncFromSheets);
