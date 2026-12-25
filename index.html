@@ -91,6 +91,17 @@
     .alert-item.ocio { border-left-color: var(--amber); }
     .alert-title { font-weight: 700; display: flex; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
     .alert-sub { color: var(--muted); font-size: 0.79rem; line-height: 1.35; }
+    .info-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 20px; height: 20px; border-radius: 999px;
+      background: var(--surface2); color: var(--accent);
+      border: 1px solid var(--border); font-size: 0.75rem; font-weight: 700;
+      cursor: pointer; margin-left: 6px; vertical-align: middle;
+    }
+    .info-btn:hover { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .rules-list { list-style: disc; padding-left: 18px; font-size: 0.88rem; color: var(--text); }
+    .rules-list li { margin-bottom: 8px; }
+    .rules-list span { color: var(--muted); }
     .charts { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
     @media (max-width: 860px) { .charts { grid-template-columns: 1fr; } }
     .chart-box { position: relative; height: 295px; }
@@ -99,7 +110,7 @@
       display: flex; align-items: center; justify-content: space-between;
       gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
     }
-    .card-head label { margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text); }
+    .card-head label { margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text); display: inline-flex; align-items: center; }
     .chip-group { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
     .chip {
       background: var(--bg); color: var(--muted); border: 1px solid var(--border);
@@ -205,7 +216,10 @@
     <!-- ALERTAS AUTOMÁTICAS DE GASTO (SIN IA) -->
     <div class="card" id="alertsCard" style="display:none;">
       <div class="card-head" style="margin-bottom:4px;">
-        <label id="alertsTitle">Desviaciones de gasto detectadas</label>
+        <label>
+          <span id="alertsTitle">Desviaciones de gasto detectadas</span>
+          <button type="button" class="info-btn" id="btnAlertsInfo" title="Ver cómo se calculan estas alertas">i</button>
+        </label>
         <span class="status-bar">Haz clic en una alerta para filtrar esa categoría</span>
       </div>
       <div id="alertsGrid" class="alerts-grid"></div>
@@ -375,6 +389,17 @@
   </section>
 </main>
 
+<!-- MODAL INFO ALERTAS -->
+<div class="modal-backdrop" id="alertsInfoModal">
+  <div class="modal">
+    <h3>Cómo se calculan las desviaciones de gasto</h3>
+    <div id="alertsInfoBody" style="margin:10px 0 14px;"></div>
+    <div class="modal-actions">
+      <button class="btn" id="btnCloseAlertsInfo">Entendido</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL EDICION -->
 <div class="modal-backdrop" id="editModal">
   <div class="modal">
@@ -442,6 +467,7 @@ let state = {
   pendingImport: [],
   editingId: null,
   aiSuggestions: {},
+  lastAlertsMeta: null,
   compSelectedYears: new Set(),
   compSelectedMonths: new Set(["01","02","03","04","05","06","07","08","09","10","11","12"])
 };
@@ -664,7 +690,7 @@ function refreshAll() {
   buildCompareChips();
   const filtered = getFilteredMovs();
   renderDashboard(filtered);
-  renderAlerts(filtered);
+  renderAlerts();
   renderTrendChart(filtered);
   renderCompareChart();
   renderMovimientos();
@@ -725,13 +751,24 @@ function buildCompareChips() {
   }
 }
 
-// --- ALERTAS AUTOMÁTICAS DE GASTO (SIN IA) ---
-function renderAlerts(list) {
+// --- ALERTAS AUTOMÁTICAS DE GASTO (HISTÓRICO COMPLETO, 3M vs 12M PREVIOS, SIN INVERSIÓN NI ESPORÁDICOS) ---
+function renderAlerts() {
   const card = document.getElementById("alertsCard");
   const grid = document.getElementById("alertsGrid");
   const titleEl = document.getElementById("alertsTitle");
 
-  const gastos = list.filter(m => m.tipo === "Gasto");
+  const incExc = document.getElementById("fExc").checked;
+
+  // Lee de TODO el histórico (state.movs), independiente de fFrom/fTo del Dashboard
+  const gastos = state.movs.filter(m => {
+    if (m.tipo !== "Gasto") return false;
+    if (!incExc && m.excepcional === "Sí") return false;
+    const catUp = (m.categoria || "").toUpperCase();
+    // Excluir categorías de inversión
+    if (catUp.includes("INVERS")) return false;
+    return true;
+  });
+
   if (!gastos.length) {
     card.style.display = "none";
     return;
@@ -742,30 +779,57 @@ function renderAlerts(list) {
 
   const allYms = [...new Set(gastos.map(m => effDate(m).slice(0, 7)).filter(Boolean))].sort();
   const closedYms = allYms.filter(ym => ym < currentYm);
-  if (closedYms.length < 2) {
+
+  if (closedYms.length < 4) {
     card.style.display = "none";
     return;
   }
 
-  const lastClosedYm = closedYms[closedYms.length - 1];
-  const baselineYms = closedYms.slice(0, -1);
-  const numBase = baselineYms.length;
+  // Ventana reciente: últimos 3 meses cerrados
+  const recentYms = closedYms.slice(-3);
+  const recentSet = new Set(recentYms);
+
+  // Ventana base: hasta los 12 meses cerrados anteriores a esos 3
+  const prevClosed = closedYms.slice(0, -3);
+  const baselineYms = prevClosed.slice(-12);
   const baselineSet = new Set(baselineYms);
+  const numRecent = recentYms.length;
+  const numBase = baselineYms.length;
 
-  titleEl.textContent = "Desviaciones de gasto · Último mes cerrado (" + lastClosedYm + ") vs media previa";
+  const evalSet = new Set([...recentYms, ...baselineYms]);
+  const totalEvalMonths = evalSet.size;
+  const minActiveMonths = Math.max(2, Math.ceil(totalEvalMonths * 0.6));
 
-  const byCatLast = {};
+  state.lastAlertsMeta = {
+    recentRange: recentYms[0] + " a " + recentYms[recentYms.length - 1],
+    numRecent,
+    baseRange: baselineYms[0] + " a " + baselineYms[baselineYms.length - 1],
+    numBase,
+    totalEvalMonths,
+    minActiveMonths,
+    incExc
+  };
+
+  titleEl.textContent = "Tendencia de gasto (3M: " + recentYms[0] + "–" + recentYms[recentYms.length - 1] + " vs " + numBase + " meses previos)";
+
+  const byCatRecent = {};
   const byCatBase = {};
-  const movsLastByCat = {};
+  const monthsWithSpend = {};
+  const movsRecentByCat = {};
 
   for (const m of gastos) {
     const ym = effDate(m).slice(0, 7);
+    if (!evalSet.has(ym)) continue;
     const cat = m.categoria || "Sin categorizar";
     const amt = -m.importe;
-    if (ym === lastClosedYm) {
-      byCatLast[cat] = (byCatLast[cat] || 0) + amt;
-      if (!movsLastByCat[cat]) movsLastByCat[cat] = [];
-      movsLastByCat[cat].push(m);
+
+    if (!monthsWithSpend[cat]) monthsWithSpend[cat] = new Set();
+    if (amt > 0) monthsWithSpend[cat].add(ym);
+
+    if (recentSet.has(ym)) {
+      byCatRecent[cat] = (byCatRecent[cat] || 0) + amt;
+      if (!movsRecentByCat[cat]) movsRecentByCat[cat] = [];
+      movsRecentByCat[cat].push(m);
     } else if (baselineSet.has(ym)) {
       byCatBase[cat] = (byCatBase[cat] || 0) + amt;
     }
@@ -773,7 +837,7 @@ function renderAlerts(list) {
 
   const alerts = [];
 
-  // 1. Proyección del mes en curso ÚNICAMENTE para OCIO (al ser un gasto progresivo)
+  // 1. Proyección del mes en curso ÚNICAMENTE para OCIO
   if (allYms.includes(currentYm) && now.getDate() >= 3) {
     const ocioCurMovs = gastos.filter(m =>
       effDate(m).slice(0, 7) === currentYm && (m.categoria || "").toUpperCase() === "OCIO"
@@ -800,34 +864,38 @@ function renderAlerts(list) {
     }
   }
 
-  // 2. Desviaciones del último mes cerrado vs media previa (solo categorías con cambio >= 20% y >= 30 €)
-  const cats = new Set([...Object.keys(byCatLast), ...Object.keys(byCatBase)]);
+  // 2. Desviaciones en categorías regulares (presentes en >= 60% de los meses evaluados)
+  const cats = new Set([...Object.keys(byCatRecent), ...Object.keys(byCatBase)]);
   for (const cat of cats) {
-    const lastVal = byCatLast[cat] || 0;
-    const baseAvg = (byCatBase[cat] || 0) / numBase;
-    if (baseAvg < 10 && lastVal < 30) continue;
+    const activeCount = monthsWithSpend[cat] ? monthsWithSpend[cat].size : 0;
+    if (activeCount < minActiveMonths) continue; // Filtra VIAJES y gastos esporádicos
 
-    const diff = lastVal - baseAvg;
+    const recentAvg = (byCatRecent[cat] || 0) / numRecent;
+    const baseAvg = (byCatBase[cat] || 0) / numBase;
+    if (baseAvg < 10 && recentAvg < 30) continue;
+
+    const diff = recentAvg - baseAvg;
     const pct = baseAvg > 0 ? (diff / baseAvg) * 100 : 100;
 
     if (Math.abs(diff) < 30 || Math.abs(pct) < 20) continue;
 
     const isUp = diff > 0;
-    let detail = fmtEUR(lastVal) + " vs " + fmtEUR(baseAvg) + "/mes de media. ";
+    let detail = fmtEUR(recentAvg) + "/mes vs " + fmtEUR(baseAvg) + "/mes de media. ";
 
-    if (isUp && movsLastByCat[cat]) {
-      const negs = movsLastByCat[cat].filter(m => m.importe < 0).sort((a, b) => a.importe - b.importe);
+    if (isUp && movsRecentByCat[cat]) {
+      const negs = movsRecentByCat[cat].filter(m => m.importe < 0).sort((a, b) => a.importe - b.importe);
       if (negs.length > 0) {
         const biggest = negs[0];
         const bigAmt = Math.abs(biggest.importe);
-        if (bigAmt >= diff * 0.55) {
+        const totalExcess = diff * numRecent;
+        if (bigAmt >= totalExcess * 0.55) {
           detail += "Pico único: " + biggest.concepto.slice(0, 26) + " (" + fmtEUR(bigAmt) + ").";
         } else {
-          detail += "Subida por frecuencia (" + negs.length + " cargos en el mes).";
+          detail += "Subida sostenida (" + negs.length + " cargos en 3M).";
         }
       }
     } else if (!isUp) {
-      detail += "Has ahorrado " + fmtEUR(Math.abs(diff)) + " respecto a tu media.";
+      detail += "Bajada media de " + fmtEUR(Math.abs(diff)) + "/mes.";
     }
 
     alerts.push({
@@ -845,7 +913,8 @@ function renderAlerts(list) {
   const topAlerts = alerts.slice(0, 6);
 
   if (!topAlerts.length) {
-    card.style.display = "none";
+    card.style.display = "block";
+    grid.innerHTML = '<div class="status-bar" style="grid-column:1/-1;">Sin desviaciones relevantes (≥20% y ≥30 €/mes) en tus categorías regulares. Pulsa <b>i</b> para ver las reglas.</div>';
     return;
   }
 
@@ -869,6 +938,25 @@ function renderAlerts(list) {
   });
 }
 
+function openAlertsInfoModal() {
+  const m = state.lastAlertsMeta;
+  const body = document.getElementById("alertsInfoBody");
+  if (!m) {
+    body.innerHTML = '<p style="font-size:0.88rem;color:var(--muted);">No hay suficientes meses cerrados aún para calcular las alertas.</p>';
+  } else {
+    body.innerHTML =
+      '<ul class="rules-list">' +
+        '<li><b>Histórico completo (desacoplado):</b> <span>ignora el filtro <i>Desde / Hasta</i> del Dashboard para tener una base sólida aunque arriba estés viendo solo 12 meses.</span></li>' +
+        '<li><b>Comparativa 3M vs base previa:</b> <span>compara la media de los últimos <b>' + m.numRecent + ' meses cerrados</b> (' + m.recentRange + ') frente a la media de los <b>' + m.numBase + ' meses cerrados anteriores</b> (' + m.baseRange + ').</span></li>' +
+        '<li><b>Solo gastos (sin inversión):</b> <span>ignora ingresos, traspasos y cualquier categoría que contenga <code>INVERS</code>. ' + (m.incExc ? 'Actualmente incluye gastos excepcionales.' : 'Excluye gastos excepcionales.') + '</span></li>' +
+        '<li><b>Filtro de regularidad (≥ 60%):</b> <span>solo evalúa categorías con gasto en al menos <b>' + m.minActiveMonths + ' de los ' + m.totalEvalMonths + ' meses</b> analizados. Así <code>VIAJES</code> y gastos esporádicos no generan ruido.</span></li>' +
+        '<li><b>Umbral de aviso:</b> <span>solo salta una alerta si la desviación es de al menos <b>±20%</b> y <b>±30 €/mes</b> respecto a la media base.</span></li>' +
+        '<li><b>Proyección mes en curso:</b> <span>se calcula <b>únicamente para <code>OCIO</code></b> (a partir del día 3) al ser un gasto progresivo y no un recibo fijo de principio o fin de mes.</span></li>' +
+      '</ul>';
+  }
+  document.getElementById("alertsInfoModal").classList.add("open");
+}
+
 function renderDashboard(list) {
   let ing = 0, gas = 0, uncat = 0;
   const selectedCat = document.getElementById("fCat").value;
@@ -890,7 +978,7 @@ function renderDashboard(list) {
       ing += m.importe;
       byMonth[ym].ing += m.importe;
     } else if (m.tipo === "Gasto") {
-      const gastoNeto = -m.importe; // -100 suma +100 de gasto; +50 (Bizum) resta -50 de gasto
+      const gastoNeto = -m.importe;
       gas += gastoNeto;
       byMonth[ym].gas += gastoNeto;
     } else {
@@ -1512,6 +1600,11 @@ document.getElementById("mTrasp").addEventListener("change", (e) => {
 document.getElementById("rSearch").addEventListener("input", renderReglas);
 document.getElementById("trendCat").addEventListener("change", () => renderTrendChart(getFilteredMovs()));
 document.getElementById("compCat").addEventListener("change", renderCompareChart);
+
+document.getElementById("btnAlertsInfo").addEventListener("click", openAlertsInfoModal);
+document.getElementById("btnCloseAlertsInfo").addEventListener("click", () => {
+  document.getElementById("alertsInfoModal").classList.remove("open");
+});
 
 document.getElementById("btnResetFilters").addEventListener("click", () => {
   ["fDashTipo","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
