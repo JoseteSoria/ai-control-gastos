@@ -788,8 +788,9 @@ function renderDashboard(list) {
           callbacks: {
             label: function(ctx) {
               const val = ctx.parsed || 0;
+              const avg = numMonths > 0 ? val / numMonths : val;
               const pct = totalGasCat > 0 ? ((val / totalGasCat) * 100).toFixed(1) : "0.0";
-              return ctx.label + ": " + fmtEUR(val) + " (" + pct + "%)";
+              return ctx.label + ": " + fmtEUR(avg) + "/mes (" + pct + "%)";
             }
           }
         }
