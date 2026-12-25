@@ -1107,7 +1107,7 @@ async function saveEdit(forceTraspaso = false) {
   }
 }
 
-// --- IA opcional (Gemini API) con persistencia, filtro de OTRO/Sin clasificar y recálculo ---
+// --- IA opcional (Gemini API) con memoria histórica (Few-Shot + coincidencias similares) ---
 async function runAiSuggest() {
   const key = (localStorage.getItem("gemini_key") || "").trim();
   if (!key) {
@@ -1143,7 +1143,54 @@ async function runAiSuggest() {
     catSubMap[c] = validSubs;
   }
 
-  document.getElementById("aiStatus").textContent = "Consultando IA para " + pending.length + " movimientos...";
+  // 1. Recopilar historial clasificado (ordenado de más reciente a más antiguo)
+  const sortedHistory = [...state.movs]
+    .filter(m => !isUncategorized(m) && m.tipo !== "Traspaso" && m.concepto)
+    .sort((a, b) => effDate(b).localeCompare(effDate(a)));
+
+  const seenConcepts = new Set();
+  const examples = [];
+
+  const normConcept = (str) => (str || "").trim().toUpperCase().replace(/\s+/g, " ");
+  const getTokens = (str) => normConcept(str).split(/[^A-Z0-9ÁÉÍÓÚÜÑ]+/).filter(w => w.length >= 4);
+
+  // 1a. Primero añadimos coincidencias directas por palabras clave con los movimientos pendientes
+  const pendingTokens = new Set();
+  for (const p of pending) {
+    getTokens(p.concepto).forEach(t => pendingTokens.add(t));
+  }
+
+  for (const m of sortedHistory) {
+    const keyConcept = normConcept(m.concepto).slice(0, 40);
+    if (seenConcepts.has(keyConcept)) continue;
+    const mTokens = getTokens(m.concepto);
+    if (mTokens.some(t => pendingTokens.has(t))) {
+      seenConcepts.add(keyConcept);
+      examples.push({
+        concepto: m.concepto.trim().slice(0, 60),
+        tipo: m.tipo,
+        categoria: m.categoria,
+        subcategoria: m.subcategoria || ""
+      });
+      if (examples.length >= 40) break;
+    }
+  }
+
+  // 1b. Completamos hasta 120 con los últimos conceptos únicos recientes
+  for (const m of sortedHistory) {
+    if (examples.length >= 120) break;
+    const keyConcept = normConcept(m.concepto).slice(0, 40);
+    if (seenConcepts.has(keyConcept)) continue;
+    seenConcepts.add(keyConcept);
+    examples.push({
+      concepto: m.concepto.trim().slice(0, 60),
+      tipo: m.tipo,
+      categoria: m.categoria,
+      subcategoria: m.subcategoria || ""
+    });
+  }
+
+  document.getElementById("aiStatus").textContent = "Consultando IA para " + pending.length + " movs (usando " + examples.length + " ejemplos reales)...";
 
   const prompt =
     "Categoriza estos movimientos bancarios devolviendo un array JSON de objetos con las claves: " +
@@ -1152,8 +1199,12 @@ async function runAiSuggest() {
     "1) Usa EXCLUSIVAMENTE combinaciones exactas de categoria y subcategoria del siguiente diccionario.\n" +
     "2) NO inventes categorías ni subcategorías nuevas.\n" +
     '3) PROHIBIDO devolver "OTRO", "Sin clasificar" o "Sin categorizar": elige siempre la opción real más cercana.\n' +
-    JSON.stringify(catSubMap) + "\n" +
-    "Movimientos:\n" +
+    "4) PRIORIDAD MÁXIMA: revisa los EJEMPLOS HISTÓRICOS del usuario. Si un movimiento se parece a uno ya clasificado (mismo comercio, persona o patrón), usa EXACTAMENTE esa misma categoria, subcategoria y tipo.\n\n" +
+    "DICCIONARIO PERMITIDO:\n" +
+    JSON.stringify(catSubMap) + "\n\n" +
+    "EJEMPLOS HISTÓRICOS DEL USUARIO (úsalos como referencia principal):\n" +
+    JSON.stringify(examples) + "\n\n" +
+    "MOVIMIENTOS A CLASIFICAR:\n" +
     JSON.stringify(pending.map(p => ({ id: p.id, concepto: p.concepto, importe: p.importe })));
 
   try {
