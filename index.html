@@ -194,7 +194,7 @@
         <div class="chart-box"><canvas id="chartMonthly"></canvas></div>
       </div>
       <div class="card">
-        <div class="card-head"><label>Gastos por categoría</label></div>
+        <div class="card-head"><label id="chartCatsTitle">Gastos por categoría</label></div>
         <div class="chart-box"><canvas id="chartCats"></canvas></div>
       </div>
     </div>
@@ -703,6 +703,14 @@ function buildCompareChips() {
 
 function renderDashboard(list) {
   let ing = 0, gas = 0, uncat = 0;
+  const selectedCat = document.getElementById("fCat").value;
+  const chartCatsTitle = document.getElementById("chartCatsTitle");
+  if (chartCatsTitle) {
+    chartCatsTitle.textContent = selectedCat
+      ? "Gastos por subcategoría (" + selectedCat + ")"
+      : "Gastos por categoría";
+  }
+
   const byMonth = {};
   const byCat = {};
 
@@ -714,8 +722,10 @@ function renderDashboard(list) {
 
     if (isUncategorized(m)) uncat++;
     if (m.importe < 0) {
-      const c = m.categoria || "Sin categorizar";
-      byCat[c] = (byCat[c] || 0) + Math.abs(m.importe);
+      const key = selectedCat
+        ? (m.subcategoria || "Sin subcategoría")
+        : (m.categoria || "Sin categorizar");
+      byCat[key] = (byCat[key] || 0) + Math.abs(m.importe);
     }
   }
 
