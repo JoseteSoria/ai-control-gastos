@@ -190,7 +190,7 @@
 
     <div class="charts">
       <div class="card">
-        <div class="card-head"><label>Evolución mensual (Ingresos vs Gastos)</label></div>
+        <div class="card-head"><label>Evolución mensual (Ingresos vs Gastos netos)</label></div>
         <div class="chart-box"><canvas id="chartMonthly"></canvas></div>
       </div>
       <div class="card">
@@ -202,7 +202,7 @@
     <!-- GRÁFICA DE TENDENCIA CON MEDIA 3M Y MEDIA ACUMULADA DEL PERIODO -->
     <div class="card">
       <div class="card-head">
-        <label>Tendencia de gastos vs Media 3M y Media acumulada del periodo</label>
+        <label>Tendencia de gastos netos vs Media 3M y Media acumulada del periodo</label>
         <select id="trendCat" style="width:auto;min-width:190px;">
           <option value="__TOTAL__">Total de gastos</option>
         </select>
@@ -717,15 +717,26 @@ function renderDashboard(list) {
   for (const m of list) {
     const ym = effDate(m).slice(0, 7) || "Sin fecha";
     if (!byMonth[ym]) byMonth[ym] = { ing: 0, gas: 0 };
-    if (m.importe >= 0) { ing += m.importe; byMonth[ym].ing += m.importe; }
-    else { gas += Math.abs(m.importe); byMonth[ym].gas += Math.abs(m.importe); }
+
+    if (m.tipo === "Ingreso") {
+      ing += m.importe;
+      byMonth[ym].ing += m.importe;
+    } else if (m.tipo === "Gasto") {
+      const gastoNeto = -m.importe; // -100 suma +100 de gasto; +50 (Bizum) resta -50 de gasto
+      gas += gastoNeto;
+      byMonth[ym].gas += gastoNeto;
+    } else {
+      // Si tienes marcada la casilla "Mostrar traspasos", los clasificamos por signo para que se vean
+      if (m.importe >= 0) { ing += m.importe; byMonth[ym].ing += m.importe; }
+      else { gas += Math.abs(m.importe); byMonth[ym].gas += Math.abs(m.importe); }
+    }
 
     if (isUncategorized(m)) uncat++;
-    if (m.importe < 0) {
+    if (m.tipo === "Gasto") {
       const key = selectedCat
         ? (m.subcategoria || "Sin subcategoría")
         : (m.categoria || "Sin categorizar");
-      byCat[key] = (byCat[key] || 0) + Math.abs(m.importe);
+      byCat[key] = (byCat[key] || 0) + (-m.importe);
     }
   }
 
@@ -745,7 +756,7 @@ function renderDashboard(list) {
       labels: months,
       datasets: [
         { label: "Ingresos", data: months.map(m => byMonth[m].ing), backgroundColor: "#34d399" },
-        { label: "Gastos", data: months.map(m => byMonth[m].gas), backgroundColor: "#fb7185" }
+        { label: "Gastos netos", data: months.map(m => byMonth[m].gas), backgroundColor: "#fb7185" }
       ]
     },
     options: {
@@ -756,7 +767,9 @@ function renderDashboard(list) {
     }
   });
 
-  const catEntries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const catEntries = Object.entries(byCat)
+    .filter(e => e[1] > 0)
+    .sort((a, b) => b[1] - a[1]);
   const totalGasCat = catEntries.reduce((s, e) => s + e[1], 0);
   if (chartCats) chartCats.destroy();
   chartCats = new Chart(document.getElementById("chartCats"), {
@@ -790,11 +803,11 @@ function renderTrendChart(list) {
   const byMonth = {};
 
   for (const m of list) {
-    if (m.importe >= 0) continue;
+    if (m.tipo !== "Gasto") continue;
     if (selCat !== "__TOTAL__" && m.categoria !== selCat) continue;
     const ym = effDate(m).slice(0, 7);
     if (!ym) continue;
-    byMonth[ym] = (byMonth[ym] || 0) + Math.abs(m.importe);
+    byMonth[ym] = (byMonth[ym] || 0) + (-m.importe);
   }
 
   const months = Object.keys(byMonth).sort();
@@ -818,7 +831,7 @@ function renderTrendChart(list) {
       labels: months,
       datasets: [
         {
-          label: selCat === "__TOTAL__" ? "Gasto mensual" : selCat,
+          label: selCat === "__TOTAL__" ? "Gasto neto mensual" : selCat,
           data: vals,
           borderColor: "#fb7185",
           backgroundColor: "rgba(251, 113, 133, 0.14)",
@@ -870,7 +883,7 @@ function renderCompareChart() {
 
   const matrix = {};
   for (const m of state.movs) {
-    if (m.importe >= 0) continue;
+    if (m.tipo !== "Gasto") continue;
     if (cuenta && m.cuenta !== cuenta) continue;
     if (!incExc && m.excepcional === "Sí") continue;
     if (!incTrasp && m.tipo === "Traspaso") continue;
@@ -882,7 +895,7 @@ function renderCompareChart() {
     if (!state.compSelectedYears.has(y) || !state.compSelectedMonths.has(mo)) continue;
 
     if (!matrix[y]) matrix[y] = {};
-    matrix[y][mo] = (matrix[y][mo] || 0) + Math.abs(m.importe);
+    matrix[y][mo] = (matrix[y][mo] || 0) + (-m.importe);
   }
 
   const datasets = years.map((y, idx) => ({
