@@ -178,6 +178,12 @@
     <div class="card">
       <div class="filters">
         <div>
+          <label>Año rápido</label>
+          <select id="fYear">
+            <option value="">Personalizado</option>
+          </select>
+        </div>
+        <div>
           <label>Desde (Fecha contable)</label>
           <input type="date" id="fFrom" />
         </div>
@@ -269,6 +275,12 @@
   <section id="tab-movimientos" class="view">
     <div class="card">
       <div class="filters">
+        <div>
+          <label>Año rápido</label>
+          <select id="mYear">
+            <option value="">Personalizado</option>
+          </select>
+        </div>
         <div>
           <label>Desde (Fecha contable)</label>
           <input type="date" id="mFrom" />
@@ -712,6 +724,17 @@ function populateCategorySelects() {
   fillKeep("fCat", '<option value="">Todas</option>');
   fillKeep("trendCat", '<option value="__TOTAL__">Total de gastos</option>');
   fillKeep("compCat", '<option value="__TOTAL__">Total de gastos</option>');
+
+  // Años disponibles para el selector rápido
+  const years = [...new Set(state.movs.map(m => effDate(m).slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort((a, b) => b.localeCompare(a));
+  const yearOpts = '<option value="">Personalizado</option>' + years.map(y => '<option value="' + y + '">' + y + '</option>').join("");
+  ["fYear", "mYear"].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = yearOpts;
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  });
 }
 
 function buildCompareChips() {
@@ -1794,6 +1817,10 @@ function handleFileSelect(input, source) {
 function syncInputValues(srcId, dstId) {
   document.getElementById(srcId).addEventListener("input", (e) => {
     document.getElementById(dstId).value = e.target.value;
+    if (["fFrom","mFrom","fTo","mTo"].includes(srcId)) {
+      document.getElementById("fYear").value = "";
+      document.getElementById("mYear").value = "";
+    }
     refreshAll();
   });
 }
@@ -1803,6 +1830,28 @@ syncInputValues("fTo", "mTo");
 syncInputValues("mTo", "fTo");
 syncInputValues("fDashTipo", "fTipo");
 syncInputValues("fTipo", "fDashTipo");
+
+function applyYearFilter(year) {
+  document.getElementById("fYear").value = year;
+  document.getElementById("mYear").value = year;
+  if (!year) return;
+
+  const now = new Date();
+  const currentYear = String(now.getFullYear());
+  const todayStr = `${currentYear}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  const fromStr = `${year}-01-01`;
+  const toStr = year === currentYear ? todayStr : `${year}-12-31`;
+
+  document.getElementById("fFrom").value = fromStr;
+  document.getElementById("mFrom").value = fromStr;
+  document.getElementById("fTo").value = toStr;
+  document.getElementById("mTo").value = toStr;
+  refreshAll();
+}
+
+document.getElementById("fYear").addEventListener("change", (e) => applyYearFilter(e.target.value));
+document.getElementById("mYear").addEventListener("change", (e) => applyYearFilter(e.target.value));
 
 document.getElementById("fTrasp").addEventListener("change", (e) => {
   document.getElementById("mTrasp").checked = e.target.checked;
@@ -1827,7 +1876,7 @@ document.getElementById("btnCloseAlertsInfo").addEventListener("click", () => {
 });
 
 document.getElementById("btnResetFilters").addEventListener("click", () => {
-  ["fDashTipo","fCat","fTipo"].forEach(id => document.getElementById(id).value = "");
+  ["fDashTipo","fCat","fTipo","fYear","mYear"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("fExc").checked = false;
   document.getElementById("fTrasp").checked = false;
   document.getElementById("mTrasp").checked = false;
