@@ -1631,15 +1631,45 @@ async function parseN26Pdf(arrayBuffer) {
     }
 
     const txRegex = /(\d{2}\.\d{2}\.\d{4})\s+([+-][\d.]+,\d{2})\s*€/;
-    let currentDesc = [];
+    let currentTx = null;
+
+    const flushTx = () => {
+      if (!currentTx) return;
+      const concepto = currentTx.descParts
+        .join(" ")
+        .replace(/Fecha de valor\s+\d{2}\.\d{2}\.\d{4}/gi, "")
+        .replace(/\s+/g, " ")
+        .trim() || "Movimiento N26";
+
+      const id = "N26|" + currentTx.fecha + "|" + currentTx.importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
+      if (!existing.has(id)) {
+        existing.add(id);
+        const rule = applyRules(concepto);
+        out.push({
+          id,
+          fecha: currentTx.fecha,
+          anioMes: currentTx.fecha.slice(0, 7),
+          cuenta: "N26",
+          concepto,
+          conceptoOriginal: concepto,
+          importe: currentTx.importe,
+          ...rule,
+          notas: "",
+          fechaContable: ""
+        });
+      }
+      currentTx = null;
+    };
 
     for (const line of lines) {
       if (
         line.startsWith("Extracto bancario") ||
+        line.startsWith("Extracto preliminar") ||
         line.startsWith("Descripción") ||
         line.startsWith("JOSE SORIA SOTO") ||
         line.startsWith("Calle Alcalde") ||
         line.startsWith("IBAN: ES831563") ||
+        line.startsWith("BIC:") ||
         line.startsWith("Emitido en") ||
         line.startsWith("N° ") ||
         /^\d+\/\d+$/.test(line) ||
@@ -1651,35 +1681,27 @@ async function parseN26Pdf(arrayBuffer) {
 
       const match = line.match(txRegex);
       if (match) {
-        const rawDate = match[1];
-        const rawAmt = match[2];
-        const [dd, mm, yyyy] = rawDate.split(".");
+        flushTx();
+
+        const [dd, mm, yyyy] = match[1].split(".");
         const fecha = `${yyyy}-${mm}-${dd}`;
-        const importe = normalizeAmount(rawAmt);
-
+        const importe = normalizeAmount(match[2]);
         const before = line.slice(0, match.index).trim();
-        if (before) currentDesc.push(before);
 
-        const concepto = currentDesc
-          .join(" ")
-          .replace(/Fecha de valor\s+\d{2}\.\d{2}\.\d{4}/gi, "")
-          .replace(/\s+/g, " ")
-          .trim() || "Movimiento N26";
-
-        const id = "N26|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-        if (!existing.has(id)) {
-          existing.add(id);
-          const rule = applyRules(concepto);
-          out.push({
-            id, fecha, anioMes: fecha.slice(0, 7), cuenta: "N26", concepto,
-            conceptoOriginal: concepto, importe, ...rule, notas: "", fechaContable: ""
-          });
+        currentTx = {
+          fecha,
+          importe,
+          descParts: before ? [before] : []
+        };
+      } else if (currentTx) {
+        if (line.startsWith("Fecha de valor")) {
+          flushTx();
+        } else {
+          currentTx.descParts.push(line);
         }
-        currentDesc = [];
-      } else if (!line.startsWith("Fecha de valor")) {
-        currentDesc.push(line);
       }
     }
+    flushTx();
   }
   return out;
 }
