@@ -1484,7 +1484,7 @@ async function runAiSuggest() {
   }
 }
 
-// --- Anti-duplicados por ocurrencias (Cuenta | Fecha | Importe) ---
+// --- Anti-duplicados por ocurrencias (Cuenta | Fecha | Importe) + ID único ---
 function createDuplicateChecker() {
   const existingIds = new Set(state.movs.map(m => m.id));
   const counts = {};
@@ -1495,14 +1495,26 @@ function createDuplicateChecker() {
   const seenInBatch = {};
 
   return {
-    isDuplicate(id, source, fecha, importe) {
-      if (existingIds.has(id)) return true;
+    registerAndCheck(source, fecha, importe, concepto) {
       const key = `${source}|${fecha}|${Number(importe).toFixed(2)}`;
       seenInBatch[key] = (seenInBatch[key] || 0) + 1;
       const alreadyInSheets = counts[key] || 0;
-      if (seenInBatch[key] <= alreadyInSheets) return true;
+
+      // Si en Sheets ya hay >= ocurrencias para cuenta+fecha+importe, se omite
+      if (seenInBatch[key] <= alreadyInSheets) {
+        return null;
+      }
+
+      // Genera un ID único evitando colisiones si el concepto empieza igual (ej. 2 Bizums iguales el mismo día)
+      const baseId = `${source}|${fecha}|${Number(importe).toFixed(2)}|${(concepto || "").toLowerCase().slice(0, 32)}`;
+      let seq = 0;
+      let id = `${baseId}|${seq}`;
+      while (existingIds.has(id)) {
+        seq++;
+        id = `${baseId}|${seq}`;
+      }
       existingIds.add(id);
-      return false;
+      return id;
     }
   };
 }
@@ -1569,8 +1581,8 @@ function buildImportRows(text, source) {
       concepto = (cols[2] || "").trim();
       importe = normalizeAmount(cols[3]);
     }
-    const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-    if (checker.isDuplicate(id, source, fecha, importe)) continue;
+    const id = checker.registerAndCheck(source, fecha, importe, concepto);
+    if (!id) continue;
 
     const rule = applyRules(concepto);
     out.push({
@@ -1605,8 +1617,8 @@ function buildImportRowsFromMatrix(rows, source) {
     const concepto = String(cols[2] ?? "").trim();
     const importe = normalizeAmount(cols[3]);
 
-    const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-    if (checker.isDuplicate(id, source, fecha, importe)) continue;
+    const id = checker.registerAndCheck(source, fecha, importe, concepto);
+    if (!id) continue;
 
     const rule = applyRules(concepto);
     out.push({
@@ -1660,8 +1672,8 @@ async function parseN26Pdf(arrayBuffer) {
         .replace(/\s+/g, " ")
         .trim() || "Movimiento N26";
 
-      const id = "N26|" + currentTx.fecha + "|" + currentTx.importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-      if (!checker.isDuplicate(id, "N26", currentTx.fecha, currentTx.importe)) {
+      const id = checker.registerAndCheck("N26", currentTx.fecha, currentTx.importe, concepto);
+      if (id) {
         const rule = applyRules(concepto);
         out.push({
           id,
