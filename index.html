@@ -9,6 +9,7 @@
   <meta name="theme-color" content="#0f172a" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <style>
     :root {
       color-scheme: dark;
@@ -329,14 +330,14 @@
   <!-- IMPORTAR -->
   <section id="tab-importar" class="view">
     <div class="card">
-      <h3>Importar extractos (XLSX de Santander o CSV)</h3>
+      <h3>Importar extractos (PDF de N26, XLSX de Santander o CSV)</h3>
       <p style="color:var(--muted);font-size:0.88rem;margin:6px 0 14px;">
-        Selecciona el archivo descargado de N26 (CSV) o Santander (XLSX / XLS / CSV). La app lee el Excel directamente sin que tengas que convertirlo, normaliza fechas e importes, genera el <code>ID_Unico</code>, descarta duplicados existentes y aplica tus reglas.
+        Selecciona el archivo tal cual te lo descargas del banco: <b>N26 (PDF o CSV)</b> y <b>Santander (XLSX, XLS o CSV)</b>. La app los lee directamente en el navegador, normaliza fechas e importes, descarta duplicados existentes y aplica tus reglas.
       </p>
       <div class="grid-2">
         <div>
-          <label>Extracto de N26 (CSV)</label>
-          <input type="file" id="fileN26" accept=".csv" />
+          <label>Extracto de N26 (PDF o CSV)</label>
+          <input type="file" id="fileN26" accept=".pdf,.csv" />
         </div>
         <div>
           <label>Extracto de Santander (XLSX, XLS o CSV)</label>
@@ -1358,7 +1359,7 @@ async function saveEdit(forceTraspaso = false) {
   }
 }
 
-// --- IA opcional (Gemini API) con memoria histórica (Few-Shot + coincidencias similares) ---
+// --- IA opcional (Gemini API) con memoria histórica ---
 async function runAiSuggest() {
   const key = (localStorage.getItem("gemini_key") || "").trim();
   if (!key) {
@@ -1485,7 +1486,7 @@ async function runAiSuggest() {
   }
 }
 
-// --- Importador CSV y Excel (N26 CSV & Santander XLSX/XLS/CSV) ---
+// --- Importador CSV, Excel (Santander) y PDF (N26) ---
 function applyRules(concepto) {
   const upper = (concepto || "").toUpperCase();
   for (const r of state.reglas) {
@@ -1561,7 +1562,6 @@ function buildImportRows(text, source) {
 }
 
 function buildImportRowsFromMatrix(rows, source) {
-  // Busca automáticamente la fila de cabecera ("Concepto" e "Importe")
   let headerIdx = -1;
   for (let i = 0; i < Math.min(rows.length, 25); i++) {
     const joined = (rows[i] || []).map(c => String(c ?? "").toLowerCase()).join(" ");
@@ -1598,6 +1598,92 @@ function buildImportRowsFromMatrix(rows, source) {
   return out;
 }
 
+async function parseN26Pdf(arrayBuffer) {
+  if (typeof pdfjsLib === "undefined") {
+    throw new Error("Librería PDF.js no cargada.");
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const existing = new Set(state.movs.map(m => m.id));
+  const out = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+
+    const linesMap = {};
+    for (const item of content.items) {
+      const y = Math.round(item.transform[5] / 3) * 3;
+      if (!linesMap[y]) linesMap[y] = [];
+      linesMap[y].push({ x: item.transform[4], str: item.str });
+    }
+    const lines = Object.keys(linesMap)
+      .map(Number)
+      .sort((a, b) => b - a)
+      .map(y => linesMap[y].sort((a, b) => a.x - b.x).map(i => i.str).join(" ").replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+
+    const pageText = lines.join("\n");
+    if (pageText.includes("Saldo previo") || pageText.includes("Extracto trimestral") || pageText.includes("Fondo de Garantía")) {
+      continue;
+    }
+
+    const txRegex = /(\d{2}\.\d{2}\.\d{4})\s+([+-][\d.]+,\d{2})\s*€/;
+    let currentDesc = [];
+
+    for (const line of lines) {
+      if (
+        line.startsWith("Extracto bancario") ||
+        line.startsWith("Descripción") ||
+        line.startsWith("JOSE SORIA SOTO") ||
+        line.startsWith("Calle Alcalde") ||
+        line.startsWith("IBAN: ES831563") ||
+        line.startsWith("Emitido en") ||
+        line.startsWith("N° ") ||
+        /^\d+\/\d+$/.test(line) ||
+        line === "N26" ||
+        line.includes("hasta ")
+      ) {
+        continue;
+      }
+
+      const match = line.match(txRegex);
+      if (match) {
+        const rawDate = match[1];
+        const rawAmt = match[2];
+        const [dd, mm, yyyy] = rawDate.split(".");
+        const fecha = `${yyyy}-${mm}-${dd}`;
+        const importe = normalizeAmount(rawAmt);
+
+        const before = line.slice(0, match.index).trim();
+        if (before) currentDesc.push(before);
+
+        const concepto = currentDesc
+          .join(" ")
+          .replace(/Fecha de valor\s+\d{2}\.\d{2}\.\d{4}/gi, "")
+          .replace(/\s+/g, " ")
+          .trim() || "Movimiento N26";
+
+        const id = "N26|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
+        if (!existing.has(id)) {
+          existing.add(id);
+          const rule = applyRules(concepto);
+          out.push({
+            id, fecha, anioMes: fecha.slice(0, 7), cuenta: "N26", concepto,
+            conceptoOriginal: concepto, importe, ...rule, notas: "", fechaContable: ""
+          });
+        }
+        currentDesc = [];
+      } else if (!line.startsWith("Fecha de valor")) {
+        currentDesc.push(line);
+      }
+    }
+  }
+  return out;
+}
+
 function renderImportPreview(rows) {
   state.pendingImport = [...state.pendingImport, ...rows];
   document.getElementById("importSummary").textContent = state.pendingImport.length + " movimientos nuevos detectados (duplicados ya filtrados).";
@@ -1613,9 +1699,21 @@ function handleFileSelect(input, source) {
   if (!file) return;
 
   const isExcel = /\.(xlsx|xls)$/i.test(file.name);
+  const isPdf = /\.pdf$/i.test(file.name);
   const reader = new FileReader();
 
-  if (isExcel) {
+  if (isPdf && source === "N26") {
+    reader.onload = async (e) => {
+      try {
+        document.getElementById("importSummary").textContent = "Leyendo PDF de N26...";
+        const rows = await parseN26Pdf(e.target.result);
+        renderImportPreview(rows);
+      } catch (err) {
+        document.getElementById("importSummary").textContent = "Error al leer PDF: " + err.message;
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  } else if (isExcel) {
     reader.onload = (e) => {
       if (typeof XLSX === "undefined") {
         document.getElementById("importSummary").textContent = "Error: librería Excel no cargada.";
