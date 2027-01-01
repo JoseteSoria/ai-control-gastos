@@ -8,6 +8,7 @@
   <link rel="icon" href="icon.png" />
   <meta name="theme-color" content="#0f172a" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     :root {
       color-scheme: dark;
@@ -164,7 +165,7 @@
   <nav class="nav">
     <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
     <button class="tab-btn" data-tab="movimientos">Movimientos</button>
-    <button class="tab-btn" data-tab="importar">Importar CSV</button>
+    <button class="tab-btn" data-tab="importar">Importar</button>
     <button class="tab-btn" data-tab="ajustes">Ajustes</button>
     <button class="btn secondary" id="btnSync">Sincronizar</button>
   </nav>
@@ -325,21 +326,21 @@
     </div>
   </section>
 
-  <!-- IMPORTAR CSV -->
+  <!-- IMPORTAR -->
   <section id="tab-importar" class="view">
     <div class="card">
-      <h3>Importar extractos CSV (recomendado desde PC)</h3>
+      <h3>Importar extractos (XLSX de Santander o CSV)</h3>
       <p style="color:var(--muted);font-size:0.88rem;margin:6px 0 14px;">
-        Selecciona el CSV exportado de N26 o Santander. La app normaliza fechas e importes, genera el <code>ID_Unico</code>, descarta duplicados existentes y aplica tus reglas sin sobrescribir tus cambios manuales.
+        Selecciona el archivo descargado de N26 (CSV) o Santander (XLSX / XLS / CSV). La app lee el Excel directamente sin que tengas que convertirlo, normaliza fechas e importes, genera el <code>ID_Unico</code>, descarta duplicados existentes y aplica tus reglas.
       </p>
       <div class="grid-2">
         <div>
-          <label>CSV de N26</label>
+          <label>Extracto de N26 (CSV)</label>
           <input type="file" id="fileN26" accept=".csv" />
         </div>
         <div>
-          <label>CSV de Santander</label>
-          <input type="file" id="fileSant" accept=".csv,.txt" />
+          <label>Extracto de Santander (XLSX, XLS o CSV)</label>
+          <input type="file" id="fileSant" accept=".xlsx,.xls,.csv,.txt" />
         </div>
       </div>
       <div style="margin-top:12px;display:flex;gap:10px;align-items:center;">
@@ -759,12 +760,10 @@ function renderAlerts() {
 
   const incExc = document.getElementById("fExc").checked;
 
-  // Lee de TODO el histórico (state.movs), independiente de fFrom/fTo del Dashboard
   const gastos = state.movs.filter(m => {
     if (m.tipo !== "Gasto") return false;
     if (!incExc && m.excepcional === "Sí") return false;
     const catUp = (m.categoria || "").toUpperCase();
-    // Excluir categorías de inversión
     if (catUp.includes("INVERS")) return false;
     return true;
   });
@@ -785,11 +784,9 @@ function renderAlerts() {
     return;
   }
 
-  // Ventana reciente: últimos 3 meses cerrados
   const recentYms = closedYms.slice(-3);
   const recentSet = new Set(recentYms);
 
-  // Ventana base: hasta los 12 meses cerrados anteriores a esos 3
   const prevClosed = closedYms.slice(0, -3);
   const baselineYms = prevClosed.slice(-12);
   const baselineSet = new Set(baselineYms);
@@ -864,11 +861,11 @@ function renderAlerts() {
     }
   }
 
-  // 2. Desviaciones en categorías regulares (presentes en >= 60% de los meses evaluados)
+  // 2. Desviaciones en categorías regulares (>= 60% de los meses evaluados)
   const cats = new Set([...Object.keys(byCatRecent), ...Object.keys(byCatBase)]);
   for (const cat of cats) {
     const activeCount = monthsWithSpend[cat] ? monthsWithSpend[cat].size : 0;
-    if (activeCount < minActiveMonths) continue; // Filtra VIAJES y gastos esporádicos
+    if (activeCount < minActiveMonths) continue;
 
     const recentAvg = (byCatRecent[cat] || 0) / numRecent;
     const baseAvg = (byCatBase[cat] || 0) / numBase;
@@ -1488,7 +1485,7 @@ async function runAiSuggest() {
   }
 }
 
-// --- Importador CSV (N26 & Santander) ---
+// --- Importador CSV y Excel (N26 CSV & Santander XLSX/XLS/CSV) ---
 function applyRules(concepto) {
   const upper = (concepto || "").toUpperCase();
   for (const r of state.reglas) {
@@ -1518,6 +1515,16 @@ function normalizeDate(str) {
   return m ? m[3] + "-" + m[2] + "-" + m[1] : str;
 }
 
+function normalizeAmount(val) {
+  if (typeof val === "number") return val;
+  const clean = String(val ?? "")
+    .replaceAll("€", "")
+    .replace(/\s+/g, "")
+    .replaceAll(".", "")
+    .replace(",", ".");
+  return parseFloat(clean) || 0;
+}
+
 function buildImportRows(text, source) {
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
@@ -1538,7 +1545,7 @@ function buildImportRows(text, source) {
       fecha = normalizeDate(cols[0]);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) continue;
       concepto = (cols[2] || "").trim();
-      importe = parseFloat(String(cols[3]).replaceAll(".", "").replace(",", ".")) || 0;
+      importe = normalizeAmount(cols[3]);
     }
     const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
     if (existing.has(id)) continue;
@@ -1553,21 +1560,80 @@ function buildImportRows(text, source) {
   return out;
 }
 
+function buildImportRowsFromMatrix(rows, source) {
+  // Busca automáticamente la fila de cabecera ("Concepto" e "Importe")
+  let headerIdx = -1;
+  for (let i = 0; i < Math.min(rows.length, 25); i++) {
+    const joined = (rows[i] || []).map(c => String(c ?? "").toLowerCase()).join(" ");
+    if (joined.includes("concepto") && joined.includes("importe")) {
+      headerIdx = i;
+      break;
+    }
+  }
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 1;
+
+  const existing = new Set(state.movs.map(m => m.id));
+  const out = [];
+
+  for (let i = startIdx; i < rows.length; i++) {
+    const cols = rows[i] || [];
+    if (cols.length < 4) continue;
+
+    const fecha = normalizeDate(String(cols[0] ?? "").trim());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) continue;
+
+    const concepto = String(cols[2] ?? "").trim();
+    const importe = normalizeAmount(cols[3]);
+
+    const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
+    if (existing.has(id)) continue;
+    existing.add(id);
+
+    const rule = applyRules(concepto);
+    out.push({
+      id, fecha, anioMes: fecha.slice(0, 7), cuenta: source, concepto,
+      conceptoOriginal: concepto, importe, ...rule, notas: "", fechaContable: ""
+    });
+  }
+  return out;
+}
+
+function renderImportPreview(rows) {
+  state.pendingImport = [...state.pendingImport, ...rows];
+  document.getElementById("importSummary").textContent = state.pendingImport.length + " movimientos nuevos detectados (duplicados ya filtrados).";
+  document.getElementById("btnConfirmImport").disabled = state.pendingImport.length === 0;
+  document.getElementById("importPreviewCard").style.display = state.pendingImport.length ? "block" : "none";
+  document.getElementById("importTbody").innerHTML = state.pendingImport.slice(0, 100).map(r =>
+    '<tr><td>' + r.fecha + '</td><td>' + r.cuenta + '</td><td>' + r.concepto + '</td><td><span class="badge">' + r.categoria + '</span></td><td class="' + (r.importe < 0 ? "amt-neg" : "amt-pos") + '">' + fmtEUR(r.importe) + '</td></tr>'
+  ).join("");
+}
+
 function handleFileSelect(input, source) {
   const file = input.files?.[0];
   if (!file) return;
+
+  const isExcel = /\.(xlsx|xls)$/i.test(file.name);
   const reader = new FileReader();
-  reader.onload = () => {
-    const rows = buildImportRows(reader.result, source);
-    state.pendingImport = [...state.pendingImport, ...rows];
-    document.getElementById("importSummary").textContent = state.pendingImport.length + " movimientos nuevos detectados (duplicados ya filtrados).";
-    document.getElementById("btnConfirmImport").disabled = state.pendingImport.length === 0;
-    document.getElementById("importPreviewCard").style.display = state.pendingImport.length ? "block" : "none";
-    document.getElementById("importTbody").innerHTML = state.pendingImport.slice(0, 100).map(r =>
-      '<tr><td>' + r.fecha + '</td><td>' + r.cuenta + '</td><td>' + r.concepto + '</td><td><span class="badge">' + r.categoria + '</span></td><td class="' + (r.importe < 0 ? "amt-neg" : "amt-pos") + '">' + fmtEUR(r.importe) + '</td></tr>'
-    ).join("");
-  };
-  reader.readAsText(file);
+
+  if (isExcel) {
+    reader.onload = (e) => {
+      if (typeof XLSX === "undefined") {
+        document.getElementById("importSummary").textContent = "Error: librería Excel no cargada.";
+        return;
+      }
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+      renderImportPreview(buildImportRowsFromMatrix(rows, source));
+    };
+    reader.readAsArrayBuffer(file);
+  } else {
+    reader.onload = () => {
+      renderImportPreview(buildImportRows(reader.result, source));
+    };
+    reader.readAsText(file);
+  }
 }
 
 // --- Sincronizar controles entre Dashboard y Movimientos ---
