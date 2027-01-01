@@ -332,7 +332,7 @@
     <div class="card">
       <h3>Importar extractos (PDF de N26, XLSX de Santander o CSV)</h3>
       <p style="color:var(--muted);font-size:0.88rem;margin:6px 0 14px;">
-        Selecciona el archivo tal cual te lo descargas del banco: <b>N26 (PDF o CSV)</b> y <b>Santander (XLSX, XLS o CSV)</b>. La app los lee directamente en el navegador, normaliza fechas e importes, descarta duplicados existentes y aplica tus reglas.
+        Selecciona el archivo tal cual te lo descargas del banco: <b>N26 (PDF o CSV)</b> y <b>Santander (XLSX, XLS o CSV)</b>. La app los lee directamente en el navegador, normaliza fechas e importes, filtra duplicados por <code>cuenta + fecha + importe</code> (respetando pagos repetidos reales el mismo día) y aplica tus reglas.
       </p>
       <div class="grid-2">
         <div>
@@ -753,7 +753,7 @@ function buildCompareChips() {
   }
 }
 
-// --- ALERTAS AUTOMÁTICAS DE GASTO (HISTÓRICO COMPLETO, 3M vs 12M PREVIOS, SIN INVERSIÓN NI ESPORÁDICOS) ---
+// --- ALERTAS AUTOMÁTICAS DE GASTO ---
 function renderAlerts() {
   const card = document.getElementById("alertsCard");
   const grid = document.getElementById("alertsGrid");
@@ -835,7 +835,6 @@ function renderAlerts() {
 
   const alerts = [];
 
-  // 1. Proyección del mes en curso ÚNICAMENTE para OCIO
   if (allYms.includes(currentYm) && now.getDate() >= 3) {
     const ocioCurMovs = gastos.filter(m =>
       effDate(m).slice(0, 7) === currentYm && (m.categoria || "").toUpperCase() === "OCIO"
@@ -862,7 +861,6 @@ function renderAlerts() {
     }
   }
 
-  // 2. Desviaciones en categorías regulares (>= 60% de los meses evaluados)
   const cats = new Set([...Object.keys(byCatRecent), ...Object.keys(byCatBase)]);
   for (const cat of cats) {
     const activeCount = monthsWithSpend[cat] ? monthsWithSpend[cat].size : 0;
@@ -1218,7 +1216,7 @@ function renderReglas() {
   ).join("");
 }
 
-// --- Modal Edición (Categoría/Subcategoría vinculadas con <select>) ---
+// --- Modal Edición ---
 function populateModalSubs(cat, selectedSub = "") {
   const map = getCatSubMap();
   const subs = cat && map[cat] ? [...map[cat]].sort() : [];
@@ -1486,6 +1484,29 @@ async function runAiSuggest() {
   }
 }
 
+// --- Anti-duplicados por ocurrencias (Cuenta | Fecha | Importe) ---
+function createDuplicateChecker() {
+  const existingIds = new Set(state.movs.map(m => m.id));
+  const counts = {};
+  for (const m of state.movs) {
+    const key = `${m.cuenta}|${m.fecha}|${Number(m.importe).toFixed(2)}`;
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  const seenInBatch = {};
+
+  return {
+    isDuplicate(id, source, fecha, importe) {
+      if (existingIds.has(id)) return true;
+      const key = `${source}|${fecha}|${Number(importe).toFixed(2)}`;
+      seenInBatch[key] = (seenInBatch[key] || 0) + 1;
+      const alreadyInSheets = counts[key] || 0;
+      if (seenInBatch[key] <= alreadyInSheets) return true;
+      existingIds.add(id);
+      return false;
+    }
+  };
+}
+
 // --- Importador CSV, Excel (Santander) y PDF (N26) ---
 function applyRules(concepto) {
   const upper = (concepto || "").toUpperCase();
@@ -1530,7 +1551,7 @@ function buildImportRows(text, source) {
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
   const sep = lines[0].includes(";") ? ";" : ",";
-  const existing = new Set(state.movs.map(m => m.id));
+  const checker = createDuplicateChecker();
   const out = [];
 
   for (let i = 1; i < lines.length; i++) {
@@ -1549,8 +1570,7 @@ function buildImportRows(text, source) {
       importe = normalizeAmount(cols[3]);
     }
     const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-    if (existing.has(id)) continue;
-    existing.add(id);
+    if (checker.isDuplicate(id, source, fecha, importe)) continue;
 
     const rule = applyRules(concepto);
     out.push({
@@ -1572,7 +1592,7 @@ function buildImportRowsFromMatrix(rows, source) {
   }
   const startIdx = headerIdx >= 0 ? headerIdx + 1 : 1;
 
-  const existing = new Set(state.movs.map(m => m.id));
+  const checker = createDuplicateChecker();
   const out = [];
 
   for (let i = startIdx; i < rows.length; i++) {
@@ -1586,8 +1606,7 @@ function buildImportRowsFromMatrix(rows, source) {
     const importe = normalizeAmount(cols[3]);
 
     const id = source + "|" + fecha + "|" + importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-    if (existing.has(id)) continue;
-    existing.add(id);
+    if (checker.isDuplicate(id, source, fecha, importe)) continue;
 
     const rule = applyRules(concepto);
     out.push({
@@ -1606,7 +1625,7 @@ async function parseN26Pdf(arrayBuffer) {
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const existing = new Set(state.movs.map(m => m.id));
+  const checker = createDuplicateChecker();
   const out = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
@@ -1642,8 +1661,7 @@ async function parseN26Pdf(arrayBuffer) {
         .trim() || "Movimiento N26";
 
       const id = "N26|" + currentTx.fecha + "|" + currentTx.importe.toFixed(2) + "|" + concepto.toLowerCase().slice(0, 32) + "|0";
-      if (!existing.has(id)) {
-        existing.add(id);
+      if (!checker.isDuplicate(id, "N26", currentTx.fecha, currentTx.importe)) {
         const rule = applyRules(concepto);
         out.push({
           id,
