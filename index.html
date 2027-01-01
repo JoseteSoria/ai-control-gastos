@@ -1680,24 +1680,28 @@ async function parseN26Pdf(arrayBuffer) {
     };
 
     for (const line of lines) {
+      const match = line.match(txRegex);
+
+      // Solo ignorar cabeceras y pies si NO contienen una fecha + importe
       if (
-        line.startsWith("Extracto bancario") ||
-        line.startsWith("Extracto preliminar") ||
-        line.startsWith("Descripción") ||
-        line.startsWith("JOSE SORIA SOTO") ||
-        line.startsWith("Calle Alcalde") ||
-        line.startsWith("IBAN: ES831563") ||
-        line.startsWith("BIC:") ||
-        line.startsWith("Emitido en") ||
-        line.startsWith("N° ") ||
-        /^\d+\/\d+$/.test(line) ||
-        line === "N26" ||
-        line.includes("hasta ")
+        !match && (
+          line.startsWith("Extracto bancario") ||
+          line.startsWith("Extracto preliminar") ||
+          line.startsWith("Descripción") ||
+          line.startsWith("JOSE SORIA SOTO") ||
+          line.startsWith("Calle Alcalde") ||
+          line.startsWith("IBAN: ES831563") ||
+          line.startsWith("BIC:") ||
+          line.startsWith("Emitido en") ||
+          line.startsWith("N° ") ||
+          /^\d+\/\d+$/.test(line) ||
+          line === "N26" ||
+          line.includes("hasta ")
+        )
       ) {
         continue;
       }
 
-      const match = line.match(txRegex);
       if (match) {
         flushTx();
 
